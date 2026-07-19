@@ -466,6 +466,12 @@
     <button class="mode-btn" data-mode="relax">
       <span class="emoji">&#x1F9D8;</span>ゆったりしたい<br><small>&#x1F390; リラックスする調べ</small>
     </button>
+    <button class="mode-btn" data-mode="bright">
+      <span class="emoji">&#x1F33A;</span>明るくなりたい<br><small>&#x1FA95; 明るくなる調べ</small>
+    </button>
+    <button class="mode-btn" data-mode="courage">
+      <span class="emoji">&#x1F94A;</span>勇気がほしい<br><small>&#x1F3B7; 勇気が湧いてくる調べ</small>
+    </button>
   </div>
   <button id="resumeBtn">&#x266A; いまの調べを聴きつづける</button>
   <p class="fine">
@@ -577,6 +583,93 @@ const MODES = {
     timbre:{ lead:"stab", breath:0.1, vib:0.006, vibRate:5.2, osc2:0.25,
              attack:0.06, bright:3200, porta:0.995, delay:0.34, pluck:"trance" },
     melodies: [[[0,32]]]
+  },
+  bright: {
+    label: "明るくなる調べ",
+    sky: ["#173a6e","#2e6a9e","#5ba8c8"], ground:"#0f2438",
+    chords: [[48,55,60,64],[41,48,57,65],[43,50,59,62],[48,55,60,64]],
+    bpm: 94, register: 0, chordBeats: 4, padDetune: 0, wetLevel: 0.25,
+    // 沖縄風バラード：琉球音階（ド・ミ・ファ・ソ・シ）の三線が、ゆったりと歌い上げる。
+    // 太鼓は「ドン・ドン・カッ」を穏やかに刻む
+    timbre:{ lead:"sanshin", delay:0.34, bright:2600, pluck:"eisa" },
+    // [音, 拍, 強さ]：装飾の速い音は弱く、山場は強く長く、結びは静かに＋休符
+    melodies: [
+      [[67,0.5,0.8],[72,0.5,0.9],[76,0.25,0.8],[77,0.25,0.8],[76,1.5,1.15],[0,1],
+       [77,0.5,0.9],[79,1.5,1.2],[77,0.25,0.7],[76,0.25,0.7],[77,1,1],[0,0.5],
+       [76,0.5,0.85],[72,0.5,0.8],[71,1.5,1.1],[72,0.25,0.7],[76,0.25,0.7],[79,1,1.15],
+       [77,0.25,0.7],[76,0.25,0.7],[72,2,1.1],[0,1.5]],
+      [[79,0.5,0.9],[83,0.5,1],[84,1.5,1.25],[83,0.25,0.7],[79,0.25,0.7],[77,1,0.9],
+       [79,1,1.1],[77,0.25,0.7],[76,0.25,0.7],[77,1.5,1],[0,1],
+       [76,0.5,0.8],[77,0.5,0.85],[79,0.5,0.9],[83,0.5,1],[84,1,1.25],[83,0.5,0.9],[79,0.5,0.85],
+       [77,0.25,0.7],[76,0.25,0.7],[72,2.5,1.15],[0,1]]
+    ]
+  },
+  courage: {
+    label: "勇気が湧いてくる調べ",
+    sky: ["#3a1430","#7e2a3e","#c85a3a"], ground:"#260e20",
+    // 英雄感のあるミクソリディアン進行：C→B♭→F→G
+    chords: [[48,55,60,64],[46,53,58,62],[41,48,57,65],[43,50,59,62]],
+    bpm: 96, register: 0, chordBeats: 4, wetLevel: 0.4, busGain: 0.85,
+    // ロッキーのテーマ風：バリトンサックスとトランペットの掛け合い。
+    // Aメロ=サックスの連打にトランペットが応答／Bメロ=サビ。頂点が小節ごとに上がり続ける
+    timbre:{ lead:"sax", delay:0.31, bright:2400, pluck:"fanfare" },
+    // 5部構成：Aメロ→ビルドアップ→サビ→大サビ→ラストサビ（約50秒で一巡）。
+    // ラストサビは全体が+2半音に転調して最高潮を迎え、静かなAメロに戻る
+    cycleTranspose: [0, 0, 0, 0, 2],
+    melodies: [
+      // [0] Aメロ：サックスの連打にトランペットが応答する掛け合い
+      [[60,0.25,0.85],[60,0.25,0.9],[60,0.25,0.95],[60,0.25,1],[64,1.5,1.2],[0,1.5],
+       [62,0.25,0.85],[62,0.25,0.9],[62,0.25,0.95],[62,0.25,1],[65,1.5,1.2],[0,1.5],
+       [65,0.25,0.9],[65,0.25,0.95],[65,0.25,1],[65,0.25,1.05],[69,1.5,1.2],[0,1.5],
+       [67,0.25,0.95],[67,0.25,1],[67,0.25,1.05],[67,0.25,1.1],[71,2.5,1.3],[0,0.5]],
+      // [1] ビルドアップ：シンコペーションの刻みが上昇し、連打のピックアップでサビへ
+      [[60,0.5,0.9],[0,0.25],[60,0.25,0.85],[62,0.5,0.95],[0,0.25],[62,0.25,0.9],[64,0.5,1],[0,0.25],[64,0.25,0.95],[65,1,1.05],
+       [62,0.5,0.95],[0,0.25],[62,0.25,0.9],[64,0.5,1],[0,0.25],[64,0.25,0.95],[65,0.5,1.05],[0,0.25],[65,0.25,1],[67,1,1.1],
+       [65,0.5,1],[65,0.5,1.05],[67,0.5,1.1],[67,0.5,1.15],[69,1,1.2],[0,1],
+       [0,0.5],[62,0.25,0.95],[64,0.25,1],[65,0.25,1.05],[67,0.25,1.1],[69,0.25,1.15],[71,0.25,1.2],[69,0.5,1.15],[71,1,1.3],[0,0.5]],
+      // [2] サビ：連打をやめ、なめらかに歌い上げる。頂点は G4→B♭4→C5→D5 と上がり続ける
+      [[64,0.75,1],[65,0.25,0.95],[67,1.5,1.15],[65,0.5,1],[64,0.5,0.95],[62,0.5,0.9],
+       [65,0.75,1.05],[67,0.25,1],[70,1.5,1.2],[67,0.5,1.05],[65,0.5,1],[62,0.5,0.95],
+       [69,0.75,1.1],[71,0.25,1.05],[72,1.5,1.25],[69,0.5,1.05],[67,0.5,1],[65,0.5,0.95],
+       [67,0.5,1.05],[69,0.5,1.1],[71,0.5,1.15],[72,0.5,1.2],[74,2,1.35]],
+      // [3] 大サビ：跳躍ファンファーレでE5・F5へ→滝の下降で解放→駆け上がってD5で締める
+      [[72,0.75,1.15],[76,1.75,1.3],[0,0.5],[74,0.5,1.1],[72,0.5,1.05],
+       [74,0.75,1.15],[77,1.75,1.3],[0,0.5],[74,0.5,1.05],[70,0.5,1],
+       [77,0.5,1.15],[76,0.5,1.1],[74,0.5,1.05],[72,0.5,1],[69,0.5,0.95],[67,0.5,0.9],[65,0.5,0.85],[64,0.5,0.8],
+       [60,0.25,0.8],[62,0.25,0.85],[64,0.25,0.9],[65,0.25,0.95],[67,0.5,1],[69,0.5,1.05],[71,0.5,1.1],[74,1.5,1.3]],
+      // [4] ラストサビ：+2転調の上で跳躍ファンファーレをさらに強く
+      [[72,0.75,1.2],[76,1.75,1.4],[0,0.5],[74,0.5,1.15],[72,0.5,1.1],
+       [74,0.75,1.2],[77,1.75,1.4],[0,0.5],[74,0.5,1.1],[70,0.5,1.05],
+       [77,0.5,1.2],[76,0.5,1.15],[74,0.5,1.1],[72,0.5,1.05],[69,0.5,1],[67,0.5,0.95],[65,0.5,0.9],[64,0.5,0.85],
+       [60,0.25,0.85],[62,0.25,0.9],[64,0.25,0.95],[65,0.25,1],[67,0.5,1.05],[69,0.5,1.1],[71,0.5,1.2],[74,1.5,1.45]]
+    ],
+    melodies2: [
+      // [0] Aメロ応答：サックスの休みに入り、小節4で合流
+      [[0,2.5],[72,0.25,0.9],[72,0.25,0.95],[74,0.5,1.05],[76,0.5,1.1],
+       [0,2.5],[74,0.25,0.9],[74,0.25,0.95],[77,0.5,1.1],[74,0.5,1],
+       [0,2.5],[77,0.25,0.9],[77,0.25,0.95],[81,0.5,1.15],[77,0.5,1],
+       [0,1],[79,0.5,1],[79,0.5,1.05],[83,2,1.3]],
+      // [1] ビルドアップ：まばらな刺しから徐々に参加し、サビへ舞い上がる
+      [[0,1.5],[72,0.25,0.9],[0,2.25],
+       [0,1.5],[74,0.25,0.95],[0,2.25],
+       [0,2],[77,0.5,1.05],[79,0.5,1.1],[0,1],
+       [0,2],[79,0.25,1.1],[79,0.25,1.15],[81,1.5,1.25]],
+      // [2] サビ：応答ではなく、サックスの頂点の伸ばしにハモリで重なる
+      [[0,1],[76,1.5,1.1],[0,1.5],
+       [0,1],[77,1.5,1.15],[0,1.5],
+       [0,1],[81,1.5,1.2],[0,1.5],
+       [0,0.5],[79,0.5,1.1],[81,0.5,1.15],[83,0.5,1.2],[86,2,1.35]],
+      // [3] 大サビ：サックスの下降中はトランペットがC6で旋律を引き取り、最後はD6
+      [[0,1],[79,0.5,1.15],[0,0.5],[81,0.5,1.2],[0,1.5],
+       [0,1],[81,0.5,1.2],[0,0.5],[83,0.5,1.25],[0,1.5],
+       [0,0.5],[84,1.5,1.35],[81,0.5,1.15],[79,0.5,1.1],[77,0.5,1.05],[0,0.5],
+       [0,2],[79,0.25,1.1],[81,0.25,1.15],[83,0.25,1.2],[84,0.25,1.25],[86,1,1.4]],
+      // [4] ラストサビ：転調の上でさらに強く、最後は最高音E6（86+2）で締める
+      [[0,1],[79,0.5,1.2],[0,0.5],[81,0.5,1.25],[0,1.5],
+       [0,1],[81,0.5,1.25],[0,0.5],[83,0.5,1.3],[0,1.5],
+       [0,0.5],[84,1.5,1.4],[81,0.5,1.2],[79,0.5,1.15],[77,0.5,1.1],[0,0.5],
+       [0,2],[79,0.25,1.15],[81,0.25,1.2],[83,0.25,1.25],[84,0.25,1.3],[86,1,1.45]]
+    ]
   },
   relax: {
     label: "リラックスする調べ",
@@ -827,6 +920,172 @@ function stabNote(midi, when, dur, vel){
   out.connect(fil); toBus(fil);
 }
 
+/* ---------- 三線（明るくなるモード用。撥のスナップと張りのある爪弾き） ---------- */
+function sanshinNote(midi, when, dur, vel){
+  const f = midi2f(midi), t = when;
+  const decay = Math.min(Math.max(dur*0.9, 0.35), 1.6);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(vel*0.9, t+0.006);
+  env.gain.exponentialRampToValueAtTime(0.0001, t+decay);
+  const tone = ctx.createBiquadFilter(); tone.type="lowpass";
+  tone.frequency.setValueAtTime(2800, t);
+  tone.frequency.exponentialRampToValueAtTime(1000, t+decay);
+  env.connect(tone); toBus(tone);
+  // 弦：三角波を主体にノコギリ波を薄く重ねる（音割れしない丸い爪弾き）。
+  // わずかに高く始まってすぐ安定する撥のスナップ感
+  [[1,0.9,"triangle"],[1,0.35,"sawtooth"],[2,0.22,"triangle"]].forEach(([r,g0,type])=>{
+    const o=ctx.createOscillator(); o.type=type;
+    o.frequency.setValueAtTime(f*r*1.015, t);
+    o.frequency.exponentialRampToValueAtTime(f*r, t+0.04);
+    const g=ctx.createGain(); g.gain.value=g0;
+    o.connect(g); g.connect(env);
+    o.start(t); o.stop(t+decay+0.05);
+  });
+  // 撥のアタックノイズ
+  const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+  const nf=ctx.createBiquadFilter(); nf.type="bandpass"; nf.frequency.value=3000; nf.Q.value=1;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(vel*0.4,t);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.025);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+0.03);
+}
+
+/* ---------- 和太鼓・締太鼓（エイサー用） ---------- */
+function taiko(t, v=0.14){
+  const o=ctx.createOscillator(); o.type="sine";
+  o.frequency.setValueAtTime(170,t);
+  o.frequency.exponentialRampToValueAtTime(62,t+0.08);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(v,t+0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.32);
+  o.connect(g); toBus(g);
+  o.start(t); o.stop(t+0.35);
+  const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+  const nf=ctx.createBiquadFilter(); nf.type="lowpass"; nf.frequency.value=900;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(v*0.5,t);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.05);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+0.06);
+}
+function kaSound(t, v=0.08){
+  const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+  const nf=ctx.createBiquadFilter(); nf.type="bandpass"; nf.frequency.value=2400; nf.Q.value=1.5;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(v,t);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.07);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+0.08);
+}
+
+/* ---------- 掛け声「イーヤーサッサッ」（エイサーの合いの手を声風に合成） ---------- */
+function voiceSyl(t, dur, f0a, f0b, F1a, F1b, F2a, F2b, vel, sBurst){
+  if(sBurst){ // 「サ」の頭の子音（歯擦音）
+    const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+    const nf=ctx.createBiquadFilter(); nf.type="highpass"; nf.frequency.value=4000;
+    const ng=ctx.createGain();
+    ng.gain.setValueAtTime(vel*0.7, t-0.04);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t+0.02);
+    n.connect(nf); nf.connect(ng); toBus(ng);
+    n.start(t-0.04); n.stop(t+0.03);
+  }
+  // 声帯＝ノコギリ波、母音の響き＝フォルマント2帯域。3声ずらして群衆っぽく
+  for(let v=0; v<3; v++){
+    const spread = 1 + (v-1)*0.014;
+    const o=ctx.createOscillator(); o.type="sawtooth";
+    o.frequency.setValueAtTime(f0a*spread, t);
+    o.frequency.exponentialRampToValueAtTime(f0b*spread, t+dur);
+    const g=ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vel, t+0.03);
+    g.gain.setValueAtTime(vel, t+dur*0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t+dur);
+    const f1=ctx.createBiquadFilter(); f1.type="bandpass"; f1.Q.value=5;
+    f1.frequency.setValueAtTime(F1a, t);
+    f1.frequency.exponentialRampToValueAtTime(F1b, t+dur);
+    const f2=ctx.createBiquadFilter(); f2.type="bandpass"; f2.Q.value=8;
+    f2.frequency.setValueAtTime(F2a, t);
+    f2.frequency.exponentialRampToValueAtTime(F2b, t+dur);
+    const m1=ctx.createGain(); m1.gain.value=1;
+    const m2=ctx.createGain(); m2.gain.value=0.7;
+    o.connect(f1); f1.connect(m1); m1.connect(g);
+    o.connect(f2); f2.connect(m2); m2.connect(g);
+    toBus(g);
+    o.start(t); o.stop(t+dur+0.03);
+  }
+}
+function kakegoe(when, beat, vel=0.14){
+  voiceSyl(when,          beat*0.8,  520, 495, 320, 330, 2600, 2400, vel, false);      // イー
+  voiceSyl(when+beat,     beat*0.75, 500, 405, 350, 780, 2300, 1300, vel, false);      // ヤー
+  voiceSyl(when+beat*2,   beat*0.3,  450, 430, 720, 700, 1500, 1400, vel*0.95, true);  // サッ
+  voiceSyl(when+beat*2.5, beat*1.4,  460, 380, 720, 690, 1500, 1350, vel,      true);  // サーー！（伸ばす）
+}
+
+/* ---------- 波の音（寄せて引く） ---------- */
+function waveSound(t, dur){
+  const src=ctx.createBufferSource(); src.buffer=windBuf; src.loop=true;
+  const fil=ctx.createBiquadFilter(); fil.type="lowpass";
+  fil.frequency.setValueAtTime(400, t);
+  fil.frequency.linearRampToValueAtTime(2600, t+dur*0.35);   // 寄せる
+  fil.frequency.exponentialRampToValueAtTime(500, t+dur);    // 引く
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(0.055, t+dur*0.35);
+  g.gain.linearRampToValueAtTime(0.0001, t+dur);
+  src.connect(fil); fil.connect(g); toBus(g);
+  src.start(t); src.stop(t+dur+0.1);
+}
+
+/* ---------- スネア・ティンパニ（勇気モード用） ---------- */
+function snare(t, v=0.1){
+  const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+  const nf=ctx.createBiquadFilter(); nf.type="highpass"; nf.frequency.value=1400;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(v,t);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+0.13);
+  const o=ctx.createOscillator(); o.type="triangle"; o.frequency.value=190;
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(v*0.7,t);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.06);
+  o.connect(g); toBus(g);
+  o.start(t); o.stop(t+0.08);
+}
+/* タム（高低2種。フィル用） */
+function tom(t, high, v=0.11){
+  const o=ctx.createOscillator(); o.type="sine";
+  o.frequency.setValueAtTime(high ? 200 : 150, t);
+  o.frequency.exponentialRampToValueAtTime(high ? 130 : 95, t+0.08);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(v,t+0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.25);
+  o.connect(g); toBus(g);
+  o.start(t); o.stop(t+0.3);
+  const n=ctx.createBufferSource(); n.buffer=noiseBuf;
+  const nf=ctx.createBiquadFilter(); nf.type="lowpass"; nf.frequency.value=1400;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(v*0.5,t);
+  ng.gain.exponentialRampToValueAtTime(0.0001,t+0.03);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+0.04);
+}
+function timpani(t, v=0.12){
+  const o=ctx.createOscillator(); o.type="sine";
+  o.frequency.setValueAtTime(98,t);
+  o.frequency.exponentialRampToValueAtTime(82,t+0.2);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(v,t+0.006);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.5);
+  o.connect(g); toBus(g);
+  o.start(t); o.stop(t+0.55);
+}
+
 /* ---------- おりん（リラックスモード用。非整数次倍音の長い余韻とうなり） ---------- */
 function bowlNote(midi, when, dur, vel){
   const f = midi2f(midi), t = when;
@@ -860,11 +1119,88 @@ function windSwell(t, dur){
   src.start(t); src.stop(t+dur+0.1);
 }
 
-/* ---------- リード楽器ディスパッチ（フルート／シンセスタブ／おりん） ---------- */
+/* ---------- バリトンサックス（勇気モード用。低く太いリードとしゃくり上げ） ---------- */
+function saxNote(midi, when, dur, vel){
+  const f = midi2f(midi), t = when;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(vel, t+0.045);
+  env.gain.setValueAtTime(vel, t+Math.max(0.07, dur-0.12));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur+0.15);
+  // アタックで開いて低めに落ち着くフィルター（バリトンの太い胴鳴り）
+  const fil = ctx.createBiquadFilter(); fil.type="lowpass"; fil.Q.value=1.5;
+  fil.frequency.setValueAtTime(600, t);
+  fil.frequency.exponentialRampToValueAtTime(2400, t+0.06);
+  fil.frequency.exponentialRampToValueAtTime(1200, t+Math.min(0.45, Math.max(0.12, dur)));
+  env.connect(fil); toBus(fil);
+  // 遅れて深くなるビブラート
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 5.4;
+  const lfoG = ctx.createGain();
+  lfoG.gain.setValueAtTime(0, t);
+  lfoG.gain.linearRampToValueAtTime(f*0.009, t+Math.min(0.6, dur*0.7));
+  lfo.connect(lfoG);
+  // リード：微デチューンのノコギリ波2枚＋矩形波強め（リードの唸り）。下からしゃくり上げる
+  [["sawtooth",0.5,-4],["sawtooth",0.5,4],["square",0.27,0]].forEach(([type,g0,det])=>{
+    const o=ctx.createOscillator(); o.type=type; o.detune.value=det;
+    o.frequency.setValueAtTime(f*0.93, t);
+    o.frequency.exponentialRampToValueAtTime(f, t+0.07);
+    lfoG.connect(o.frequency);
+    const g=ctx.createGain(); g.gain.value=g0;
+    o.connect(g); g.connect(env);
+    o.start(t); o.stop(t+dur+0.2);
+  });
+  lfo.start(t); lfo.stop(t+dur+0.2);
+  // 息のノイズ
+  const n=ctx.createBufferSource(); n.buffer=windBuf; n.loop=true;
+  const nf=ctx.createBiquadFilter(); nf.type="bandpass";
+  nf.frequency.value=Math.min(f*2.5, 4000); nf.Q.value=1;
+  const ng=ctx.createGain();
+  ng.gain.setValueAtTime(0.0001,t);
+  ng.gain.linearRampToValueAtTime(vel*0.12, t+0.05);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t+dur+0.1);
+  n.connect(nf); nf.connect(ng); toBus(ng);
+  n.start(t); n.stop(t+dur+0.15);
+}
+
+/* ---------- トランペット（勇気モード用。山場でバリサクの1オクターブ上に重なる） ---------- */
+function trumpetNote(midi, when, dur, vel){
+  const f = midi2f(midi), t = when;
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0.0001, t);
+  env.gain.exponentialRampToValueAtTime(vel, t+0.03);
+  env.gain.setValueAtTime(vel, t+Math.max(0.05, dur-0.1));
+  env.gain.exponentialRampToValueAtTime(0.0001, t+dur+0.12);
+  // 鋭く開いて輝きが残るフィルター（金管の張り）
+  const fil = ctx.createBiquadFilter(); fil.type="lowpass"; fil.Q.value=3;
+  fil.frequency.setValueAtTime(1200, t);
+  fil.frequency.exponentialRampToValueAtTime(4200, t+0.05);
+  fil.frequency.exponentialRampToValueAtTime(2600, t+Math.min(0.35, Math.max(0.1, dur)));
+  env.connect(fil); toBus(fil);
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 6;
+  const lfoG = ctx.createGain();
+  lfoG.gain.setValueAtTime(0, t);
+  lfoG.gain.linearRampToValueAtTime(f*0.006, t+Math.min(0.5, dur*0.8));
+  lfo.connect(lfoG);
+  // 下から素早くリップアップして当てる
+  [[-3,0.6],[3,0.6]].forEach(([det,g0])=>{
+    const o=ctx.createOscillator(); o.type="sawtooth"; o.detune.value=det;
+    o.frequency.setValueAtTime(f*0.9, t);
+    o.frequency.exponentialRampToValueAtTime(f, t+0.045);
+    lfoG.connect(o.frequency);
+    const g=ctx.createGain(); g.gain.value=g0;
+    o.connect(g); g.connect(env);
+    o.start(t); o.stop(t+dur+0.15);
+  });
+  lfo.start(t); lfo.stop(t+dur+0.15);
+}
+
+/* ---------- リード楽器ディスパッチ（フルート／シンセスタブ／おりん／三線／サックス） ---------- */
 function leadNote(midi, when, dur, vel){
   const lead = (currentMode && currentMode.timbre.lead) || "flute";
   if(lead==="stab") stabNote(midi, when, dur, vel);
   else if(lead==="bowl") bowlNote(midi, when, dur, vel);
+  else if(lead==="sanshin") sanshinNote(midi, when, dur, vel);
+  else if(lead==="sax") saxNote(midi, when, dur, vel);
   else fluteNote(midi, when, dur, vel);
 }
 
@@ -930,7 +1266,7 @@ function bassPluck(m,t,dur){
   o.start(t); o2.start(t); sub.start(t);
   o.stop(t+dur+0.05); o2.stop(t+dur+0.05); sub.stop(t+dur+0.05);
 }
-function schedulePlucks(mode, chord, when, dur, beat){
+function schedulePlucks(mode, chord, when, dur, beat, cIdx, nChords, cyc){
   const p = mode.timbre.pluck;
   if(p==="kalimba"){
     chord.forEach((m,i)=> kalimba(m+24, when + 0.2 + i*beat*0.5, 0.07));
@@ -945,6 +1281,43 @@ function schedulePlucks(mode, chord, when, dur, beat){
   }else if(p==="spa"){
     // 岩盤浴・瞑想風：風のようなノイズの満ち引きだけが漂う
     windSwell(when + Math.random()*dur*0.25, dur*0.7);
+  }else if(p==="eisa"){
+    // 要所だけ叩く：小節頭にドンッ、後半に軽くカッ。
+    // サイクル最後の小節だけ「ドン・ドン・カッ」のおかずを入れて次へつなぐ
+    taiko(when, 0.17);
+    kaSound(when + beat*2.5, 0.06);
+    if(cIdx === nChords-1){
+      taiko(when + beat*2, 0.13);
+      taiko(when + beat*2.5, 0.11);
+      kaSound(when + beat*3, 0.08);
+      if(cyc % 2 === 1) kakegoe(when + beat, beat);   // 「イーヤーサッサーー！」は2サイクルに1回
+      else waveSound(when, beat*8);                    // 合いの手のない回は波が寄せて引く
+    }
+  }else if(p==="fanfare"){
+    // 行進ビート：キックとスネアの交互＋裏拍ハット。サイクル締めにティンパニ連打。
+    // サビ（Bパターンのサイクル）はスネアが跳ねて音量も上がる
+    const nBeats = Math.max(1, Math.round(dur/beat));
+    const phase = cyc % 5;
+    const chorus = (phase >= 2);
+    const finale = (phase === 4);
+    // 基本ビートは全セクション共通（キック・スネア交互＋裏拍ハット）。音量だけ段階的に上がる
+    for(let b=0;b<nBeats;b++){
+      const t = when + b*beat;
+      if(b%2===0) softKick(t, finale ? 0.17 : 0.15);
+      else snare(t, finale ? 0.17 : (chorus ? 0.15 : 0.12));
+      shaker(t + beat*0.5);
+    }
+    // タム回し：小節2の終わりに軽いおかず、サイクル終端はタム→ティンパニで締める
+    if(cIdx === 1){
+      tom(when + beat*3.5, true, 0.1);
+      tom(when + beat*3.75, false, 0.11);
+    }
+    if(cIdx === nChords-1){
+      tom(when + beat*3, true, 0.11);
+      tom(when + beat*3.25, true, 0.1);
+      tom(when + beat*3.5, false, 0.12);
+      timpani(when + beat*3.75, finale ? 0.14 : 0.11);
+    }
   }else if(p==="trance"){
     // 打ち込みドラム：「タタタンタン」（16分・16分・付点8分・付点8分）を2拍周期で刻む
     const nBeats = Math.max(1, Math.round(dur/beat));
@@ -977,11 +1350,13 @@ function playPad(chordMidis, when, dur){
   const fil = ctx.createBiquadFilter(); fil.type="lowpass";
   fil.frequency.value = currentMode ? (currentMode.timbre.bright*0.35) : 900;
   env.connect(fil); toBus(fil);
+  // デチューン幅はモードで調整可能。0にするとうなり（トレモロ状の揺れ）が消える
+  const det = (currentMode && currentMode.padDetune !== undefined) ? currentMode.padDetune : 4;
   chordMidis.forEach(m=>{
     const o1 = ctx.createOscillator(); o1.type="triangle";
-    o1.frequency.value = midi2f(m); o1.detune.value = -4;
+    o1.frequency.value = midi2f(m); o1.detune.value = -det;
     const o2 = ctx.createOscillator(); o2.type="sine";
-    o2.frequency.value = midi2f(m); o2.detune.value = 4;
+    o2.frequency.value = midi2f(m); o2.detune.value = det;
     const g = ctx.createGain(); g.gain.value = 0.25;
     o1.connect(g); o2.connect(g); g.connect(env);
     o1.start(when); o2.start(when);
@@ -998,8 +1373,13 @@ function startMusic(mode){
   ensureAudioOut();
   updateMediaSession();
   // 新しい演奏バスを用意（前の演奏はkillBus済み）
-  bus = ctx.createGain(); bus.gain.value = 1;
-  bus.connect(master); bus.connect(wet);
+  // 音数の多いモードはbusGainで全体を下げ、音割れの余裕（ヘッドルーム）を確保する
+  bus = ctx.createGain(); bus.gain.value = mode.busGain || 1;
+  bus.connect(master);
+  // エコーへ送る量はモードごとに調整可能（1=従来どおり）。減らすと音の反復感が消える
+  const wetSend = ctx.createGain();
+  wetSend.gain.value = (mode.wetLevel !== undefined) ? mode.wetLevel : 1;
+  bus.connect(wetSend); wetSend.connect(wet);
   delayA.delayTime.value = mode.timbre.delay;
 
   const beat = 60/mode.bpm;
@@ -1016,22 +1396,36 @@ function startMusic(mode){
     if(!playing) return;
     if(stepAt < ctx.currentTime + 0.1) stepAt = ctx.currentTime + 0.1;
     const c = stepIdx % nChords;
+    const cycNo = Math.floor(stepIdx/nChords);
+    // サイクル単位の転調（ラストサビでキーが上がる演出用）。伴奏・旋律ともに適用
+    const trans = mode.cycleTranspose
+      ? (mode.cycleTranspose[cycNo % mode.cycleTranspose.length] || 0) : 0;
     // 旋律はコードをまたいで続くため、サイクル先頭でまとめて予約
     if(c === 0){
-      const part = mode.melodies[Math.floor(stepIdx/nChords) % mode.melodies.length];
+      const part = mode.melodies[cycNo % mode.melodies.length];
       let t = stepAt + 0.02;
-      part.forEach(([m,b])=>{
+      part.forEach(([m,b,acc])=>{
         if(m>0){
-          leadNote(m+mode.register, t, b*beat*1.04, 0.15+Math.random()*0.05);
+          // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
+          leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1));
           // 音数の多いモードでは音符エフェクトを間引く
           if(b>=0.5 || Math.random()<0.25) spawnNoteFx(t-ctx.currentTime);
         }
         t += b*beat;
       });
+      // 第2声部（トランペット）：melodies2があれば掛け合いとして並走させる
+      if(mode.melodies2){
+        const part2 = mode.melodies2[cycNo % mode.melodies2.length];
+        let t2 = stepAt + 0.02;
+        part2.forEach(([m,b,acc])=>{
+          if(m>0) trumpetNote(m+mode.register+trans, t2, b*beat*1.04, (0.12+Math.random()*0.04)*(acc||1));
+          t2 += b*beat;
+        });
+      }
     }
-    const chord = mode.chords[c].map(m=>m+mode.register);
+    const chord = mode.chords[c].map(m=>m+mode.register+trans);
     playPad(chord, stepAt, cbeats*beat+2);
-    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat);
+    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, Math.floor(stepIdx/nChords));
     stepIdx++;
     stepAt += cbeats*beat;
     chordTimer = setTimeout(nextStep, Math.max(0, stepAt - ctx.currentTime - LOOKAHEAD)*1000);
