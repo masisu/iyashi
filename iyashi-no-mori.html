@@ -308,7 +308,11 @@
     align-items:center;justify-content:center;gap:24px;text-align:center;
     background:rgba(10,12,28,.55);backdrop-filter:blur(6px);
     transition:opacity 1.2s ease;padding:24px;
+    overflow-y:auto;   /* 収まらない画面ではスクロールできるように */
   }
+  /* 中央寄せを保ちつつ、あふれた時に上端が切れないようにする */
+  #startScreen h1{margin-top:auto;}
+  #startScreen .fine{margin-bottom:auto;}
   #startScreen.hide{opacity:0;pointer-events:none;}
   h1{font-size:clamp(28px,6vw,44px);letter-spacing:.14em;font-weight:600;
     text-shadow:0 0 24px rgba(180,160,255,.5);}
@@ -328,6 +332,16 @@
   }
   .mode-btn:hover{transform:translateY(-3px);background:rgba(255,255,255,.16);
     box-shadow:0 8px 24px rgba(0,0,0,.3);}
+  /* いま流れている調べのカード */
+  .mode-btn.active{
+    border-color:rgba(255,217,138,.85);
+    background:rgba(255,217,138,.16);
+    box-shadow:0 0 18px rgba(255,217,138,.25);
+  }
+  .mode-btn.active::after{
+    content:"♪ さいせい中";display:block;
+    font-size:10px;color:#ffd98a;margin-top:3px;letter-spacing:.1em;
+  }
   .mode-btn .emoji{font-size:26px;display:block;margin-bottom:4px;}
   .fine{font-size:11px;opacity:.6;margin-top:6px;line-height:1.8;}
   /* 再生中に気分選択を開いたときだけ表示される「そのまま戻る」ボタン */
@@ -370,6 +384,15 @@
     .moon{width:84px;height:84px;right:7%;}
     .animal{transform:scale(.8);}
     .guest{font-size:32px;}
+    /* スタート画面を1画面に収める：カードを低く、余白と文字を詰める */
+    #startScreen{gap:14px;padding:16px;}
+    h1{font-size:24px;}
+    .sub{font-size:12px;line-height:1.7;}
+    .fine{font-size:10px;line-height:1.6;margin-top:2px;}
+    .modes{gap:10px;}
+    .mode-btn{padding:10px 8px;font-size:13px;line-height:1.5;border-radius:14px;}
+    .mode-btn .emoji{font-size:20px;margin-bottom:2px;}
+    #resumeBtn{padding:7px 16px;font-size:12px;}
   }
 </style>
 </head>
@@ -411,6 +434,7 @@
 <div id="controls">
   <span id="modeLabel"></span>
   <label>音量 <input type="range" id="vol" min="0" max="100" value="70"></label>
+  <button id="bgmBtn">BGM OFF</button>
   <button id="breathToggle">呼吸ガイド ON</button>
   <button id="timerBtn">タイマー OFF</button>
   <button id="collBtn">えんしゅつ 0/10</button>
@@ -477,7 +501,8 @@
   <p class="fine">
     ※ 演奏には念が込められています（効果には個人差があります）<br>
     猫ちゃん・ワンちゃん・お月さまは触れます。<br>
-    ひみつの演出が10こ かくれています。ぜんぶ見つけると…？
+    ひみつの演出が10こ かくれています。ぜんぶ見つけると…？<br>
+    <span style="opacity:.55">ver. 46</span>
   </p>
 </div>
 
@@ -497,9 +522,9 @@ const MODES = {
     label: "心を鎮める調べ",
     sky: ["#0f2233","#1e4053","#3a6b74"], ground:"#0c1a24",
     chords: [[50,57,62,64],[48,55,60,64],[53,60,64,67],[50,57,62,65]],
-    bpm: 30, register: -2, chordBeats: 4,
+    bpm: 30, register: -2, chordBeats: 4, wetLevel: 0.6, busGain: 0.9,
     // 尺八風の深い息づかい。「間」を活かした民謡風の旋律
-    timbre:{ lead:"flute", breath:0.55, vib:0.004, vibRate:3.4, osc2:0.05,
+    timbre:{ lead:"flute", breath:0.4, vib:0.004, vibRate:3.4, osc2:0.05,
              attack:0.18, bright:1700, porta:0.955, delay:0.56 },
     melodies: [
       [[74,2.5],[0,0.5],[77,1],[79,4],
@@ -577,7 +602,7 @@ const MODES = {
     label: "集中力を高める調べ",
     sky: ["#0e2430","#173f46","#2a5f57"], ground:"#0a1a20",
     chords: [[45,52,60,64],[41,48,57,65],[48,55,60,64],[43,50,59,62]],
-    bpm: 132, register: 0, chordBeats: 8,
+    bpm: 132, register: 0, chordBeats: 8, busGain: 1.25,
     // アンダーワールド風：メロディーなし。「タタタンタン」の打ち込みドラムと
     // サブベース・裏拍ハット・16分アルペジオだけで構成
     timbre:{ lead:"stab", breath:0.1, vib:0.006, vibRate:5.2, osc2:0.25,
@@ -787,6 +812,24 @@ function ensureAudioOut(){
     if(!directOut){ directOut = true; softClip.connect(ctx.destination); }
   });
 }
+
+/* 長時間再生でのピッチずれ対策：
+   <audio>要素のライブストリーム再生は、処理落ちで内部バッファが溜まると
+   「追いつき再生（わずかな早回し）」が起こり、だんだん音程がずれて聞こえる。
+   Web Audio側の時計と再生位置のズレを監視し、大きくなったら繋ぎ直してリセットする */
+let syncBase = null;
+setInterval(()=>{
+  if(!ctx || !audioEl || audioEl.paused || directOut){ syncBase = null; return; }
+  const c = ctx.currentTime, a = audioEl.currentTime;
+  if(syncBase === null){ syncBase = {c, a}; return; }
+  const drift = (c - syncBase.c) - (a - syncBase.a);
+  if(Math.abs(drift) > 0.35){
+    audioEl.srcObject = null;
+    audioEl.srcObject = msDest.stream;  // 溜まったバッファを捨てて繋ぎ直す
+    audioEl.play().catch(()=>{});
+    syncBase = null;
+  }
+}, 15000);
 let artworkURL;
 function makeArtwork(){
   if(artworkURL !== undefined) return artworkURL;
@@ -834,6 +877,7 @@ function mediaPause(){
   if(audioEl) audioEl.pause();
   if(ctx && ctx.state==="running") ctx.suspend();
   if("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+  updateBgmBtn();
 }
 function mediaResume(){
   if(playing || !currentMode) return;
@@ -1372,6 +1416,7 @@ function startMusic(mode){
   playing = true;
   ensureAudioOut();
   updateMediaSession();
+  updateBgmBtn();
   // 新しい演奏バスを用意（前の演奏はkillBus済み）
   // 音数の多いモードはbusGainで全体を下げ、音割れの余裕（ヘッドルーム）を確保する
   bus = ctx.createGain(); bus.gain.value = mode.busGain || 1;
@@ -1388,13 +1433,23 @@ function startMusic(mode){
   let stepIdx = 0;
   // バックグラウンドではsetTimeoutが1秒単位に丸められるため、
   // AudioContextの時計で絶対時刻を管理し、LOOKAHEAD秒先行して「1コードずつ」予約する
-  // （1サイクル一括予約は音数の多いモードで瞬間負荷が突出し、音切れの原因になる）
-  const LOOKAHEAD = 3;
+  // （1サイクル一括予約は音数の多いモードで瞬間負荷が突出し、音切れの原因になる。
+  // 　スマホのタイマー精度や処理落ちに耐えられるよう先読みは広めに取る）
+  const LOOKAHEAD = 5;
   let stepAt = ctx.currentTime + 0.1;
 
   function nextStep(){
     if(!playing) return;
-    if(stepAt < ctx.currentTime + 0.1) stepAt = ctx.currentTime + 0.1;
+    if(stepAt < ctx.currentTime + 0.1){
+      // タイマーが大きく遅れてサイクル途中に取り残された場合は、
+      // 予約済みの旋律と伴奏がズレたまま続けず、サイクル頭から仕切り直す
+      const late = (ctx.currentTime + 0.1) - stepAt;
+      if(late > 1.5 && stepIdx % nChords !== 0){
+        startMusic(mode);
+        return;
+      }
+      stepAt = ctx.currentTime + 0.1;
+    }
     const c = stepIdx % nChords;
     const cycNo = Math.floor(stepIdx/nChords);
     // サイクル単位の転調（ラストサビでキーが上がる演出用）。伴奏・旋律ともに適用
@@ -2394,6 +2449,9 @@ function applySky(mode){
 document.querySelectorAll(".mode-btn").forEach(btn=>{
   btn.addEventListener("click", ()=>{
     currentMode = MODES[btn.dataset.mode];
+    // いま流れている調べのカードをハイライト
+    document.querySelectorAll(".mode-btn").forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active");
     applySky(currentMode);
     modeLabel.textContent = "♪ "+currentMode.label;
     startMusic(currentMode);
@@ -2476,7 +2534,26 @@ sleepOverlay.addEventListener("click", ()=>{
   sleepOverlay.classList.remove("show");
   restoreVolume();
   document.body.classList.remove("playing");
+  // 演奏は終わっているのでハイライトも消す
+  document.querySelectorAll(".mode-btn.active").forEach(b=>b.classList.remove("active"));
   startScreen.classList.remove("hide");
+});
+
+/* ---------- BGMのON/OFF ---------- */
+/* OFFにしても効果音（動物・演出）は鳴る。ボタンの表記は「押したらどうなるか」 */
+const bgmBtn = document.getElementById("bgmBtn");
+function updateBgmBtn(){ bgmBtn.textContent = playing ? "BGM OFF" : "BGM ON"; }
+bgmBtn.addEventListener("click", ()=>{
+  if(playing){
+    stopMusic();
+    if("mediaSession" in navigator){
+      try{ navigator.mediaSession.playbackState = "paused"; }catch(e){}
+    }
+    showToast("BGMをとめました（動物たちとは遊べます）");
+  }else if(currentMode){
+    startMusic(currentMode);
+  }
+  updateBgmBtn();
 });
 
 let breathOn = false;

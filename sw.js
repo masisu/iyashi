@@ -1,5 +1,5 @@
 /* いやしの森 Service Worker — アプリシェルをキャッシュしてオフライン起動を可能にする */
-const CACHE = "iyashi-v40";
+const CACHE = "iyashi-v46";
 const ASSETS = [
   "./",
   "./iyashi-no-mori.html",
@@ -24,9 +24,27 @@ self.addEventListener("activate", e => {
   );
 });
 
-/* キャッシュ優先。無ければネットワークから取得してキャッシュに追加 */
 self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
+
+  /* HTML本体はネットワーク優先：更新が次回起動で必ず届く。オフライン時のみキャッシュ */
+  if (e.request.mode === "navigate" || e.request.destination === "document") {
+    e.respondWith(
+      fetch(e.request).then(res => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(c => c.put(e.request, copy));
+        }
+        return res;
+      }).catch(() =>
+        caches.match(e.request, { ignoreSearch: true })
+          .then(r => r || caches.match("./iyashi-no-mori.html"))
+      )
+    );
+    return;
+  }
+
+  /* その他の資材（アイコン等）はキャッシュ優先 */
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(hit =>
       hit ||
