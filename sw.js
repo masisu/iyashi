@@ -1,5 +1,5 @@
 /* いやしの森 Service Worker — アプリシェルをキャッシュしてオフライン起動を可能にする */
-const CACHE = "iyashi-v51";
+const CACHE = "iyashi-v52";
 const ASSETS = [
   "./",
   "./iyashi-no-mori.html",

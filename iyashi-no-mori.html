@@ -736,23 +736,10 @@ let noiseBuf=null, windBuf=null;
 let bus=null; // 演奏用バス。気分変更時にバスごとフェードアウトして音を止める
 let msDest=null, audioEl=null, directOut=false; // バックグラウンド再生用の<audio>出力
 let softClip=null; // 音割れ防止のソフトクリッパー
-let iosLegacy=false;  // iOSのみ<audio>経由で音を出す従来方式（画面ロック中の再生継続に必要）
-let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（iOS従来方式のドリフト監視）
+let iosLegacy=false;  // iOSは常時<audio>経由で音を出す（画面ロック中の再生継続に必要）
+let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（ドリフト監視）
 let elFlushing=false; // <audio>繋ぎ直し中に発生するpauseイベントを無視するためのフラグ
-
-/* 「メディア再生中」アンカー用の無音WAV（8kHz/8bit/モノラル1秒）を生成 */
-function makeSilentWav(){
-  const rate=8000, n=rate;
-  const buf=new ArrayBuffer(44+n), v=new DataView(buf);
-  const w=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i)); };
-  w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVEfmt ");
-  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
-  v.setUint32(24,rate,true); v.setUint32(28,rate,true);
-  v.setUint16(32,1,true); v.setUint16(34,8,true);
-  w(36,"data"); v.setUint32(40,n,true);
-  for(let i=0;i<n;i++) v.setUint8(44+i,128); // 8bitの無音は128
-  return URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
-}
+let dryGate=null, streamGate=null; // 前面=直接出力／背面=<audio>ストリームの切り替えゲート
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
@@ -781,35 +768,45 @@ function initAudio(){
     directOut = true;
     softClip.connect(ctx.destination);
   }else{
-    /* MediaStream→<audio>のライブストリーム再生は、Pixel 10 Pro実機で
-       「バッファが空だとプツプツ音切れ／溜まると追いつき早回しで音痴」となり、
-       音を流す経路としては使い物にならないことが確認された。
-       そこで音そのものは常にWebAudioから直接出力し（前面・背面とも）、
-       <audio>は無音ループを再生し続ける「メディア再生中」アンカーとして使う。
-       これによりブラウザが画面オフでも再生継続を許可し、メディア通知も出る。
-       iOSだけは<audio>経由でないと画面ロックで音が止まるため従来方式を維持 */
+    /* 実機（Pixel 10 Pro）での検証結果まとめ：
+       ・MediaStream→<audio>経路は、バッファが空だとプツプツ／溜まると追いつき早回しで音痴
+       　（ただし定常状態に達していれば背面再生は安定する）
+       ・WebAudio直接出力は前面では完璧だが、画面オフでは間欠的に止まる（無音アンカーでも不可）
+       そこで「前面＝直接出力、背面＝<audio>ストリーム」の役割分担とし、切り替えは
+       <audio>要素には一切触れず、WebAudioグラフのゲインだけで行う。<audio>は起動時から
+       音量1で再生しっぱなしにし、前面中は耳に聞こえないキープアライブ信号だけを流すことで、
+       ストリーム再生経路を常に消費が動いている定常状態（温かい状態）に保ち続ける */
     iosLegacy = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
                 (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+    msDest = ctx.createMediaStreamDestination();
+    dryGate = ctx.createGain();
+    streamGate = ctx.createGain();
+    softClip.connect(dryGate); dryGate.connect(ctx.destination);
+    softClip.connect(streamGate); streamGate.connect(msDest);
+    // キープアライブ信号：35Hz・-54dB。スピーカーでは物理的に再生されず耳にも聞こえないが、
+    // ストリームが「完全な無音」になって再生経路がアイドル化・冷却するのを防ぐ
+    const ka = ctx.createOscillator(); ka.frequency.value = 35;
+    const kaG = ctx.createGain(); kaG.gain.value = 0.002;
+    ka.connect(kaG); kaG.connect(msDest); ka.start();
     audioEl = document.createElement("audio");
+    audioEl.srcObject = msDest.stream;
     audioEl.setAttribute("playsinline","");
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
-    if(iosLegacy){
-      msDest = ctx.createMediaStreamDestination();
-      softClip.connect(msDest);
-      audioEl.srcObject = msDest.stream;
-    }else{
-      softClip.connect(ctx.destination);
-      audioEl.src = makeSilentWav();
-      audioEl.loop = true;
-    }
     audioEl.addEventListener("pause", ()=>{
       if(elFlushing || !playing) return; // 繋ぎ直し中のpauseは正常動作なので無視
-      // 前面表示中に無音アンカーが勝手に止まっても演奏は続くので、静かに再開だけ試みる
+      // 前面中の音は直接出力が担っているので、演奏は止めず<audio>の再開だけ試みる
       if(!iosLegacy && !document.hidden){ ensureAudioOut(false); return; }
       // 電話着信などで<audio>側が止まった場合は、エンジンを追従して止める
       mediaPause();
     });
+    if(iosLegacy){
+      // iOSは直接出力だと画面ロックで音が止まるため、常時ストリーム経由で音を出す
+      dryGate.gain.value = 0; streamGate.gain.value = 1;
+    }else{
+      dryGate.gain.value = 1; streamGate.gain.value = 0;
+      document.addEventListener("visibilitychange", updateOutputRoute);
+    }
   }
 
   wet = ctx.createGain(); wet.gain.value = 0.34;
@@ -842,8 +839,23 @@ function initAudio(){
   }
 }
 
+/* 前面＝直接出力／背面＝<audio>ストリームの出力切り替え。
+   <audio>要素の音量や接続には一切触れず、WebAudioグラフのゲインだけで入れ替える
+   （要素側の状態をいじる方式は、音量0で消費が止まりバッファ暴走→音痴、
+   　繋ぎ直しで冷却→プツプツ、と実機検証でことごとくNGだった） */
+function updateOutputRoute(){
+  if(!ctx || !dryGate || iosLegacy) return;
+  const hidden = document.hidden, t = ctx.currentTime;
+  dryGate.gain.cancelScheduledValues(t);
+  dryGate.gain.setValueAtTime(dryGate.gain.value, t);
+  dryGate.gain.linearRampToValueAtTime(hidden ? 0 : 1, t + 0.05);   // クリック音防止の短いランプ
+  streamGate.gain.cancelScheduledValues(t);
+  streamGate.gain.setValueAtTime(streamGate.gain.value, t);
+  streamGate.gain.linearRampToValueAtTime(hidden ? 1 : 0, t + 0.05);
+}
+
 /* <audio>のライブストリームを繋ぎ直し、溜まった遅延バッファを捨てて最新位置に合わせる
-   （iOS従来方式でのみ使用。無音アンカー方式ではmsDestがnullのため何もしない） */
+   （ドリフト監視から使用。前面中はストリームが実質無音なので繋ぎ直しは聞こえない） */
 function flushAudioEl(){
   if(!audioEl || !msDest) return;
   elFlushing = true;
@@ -907,7 +919,8 @@ document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:
    「追いつき再生（わずかな早回し）」が起こり、だんだん音程がずれて聞こえる。
    Web Audio側の時計と再生位置のズレを監視し、大きくなったら繋ぎ直してリセットする */
 setInterval(()=>{
-  // ドリフト監視はiOS従来方式（<audio>が音を運ぶ場合）のみ。無音アンカーには不要
+  // ドリフト監視は常時実施。前面中の繋ぎ直しはストリームが実質無音なので聞こえず、
+  // これで遅延の蓄積を常に0.35秒以下に抑えておけば、背面に切り替わっても音痴にならない
   if(!ctx || !audioEl || !msDest || audioEl.paused || directOut){ syncBase = null; return; }
   const c = ctx.currentTime, a = audioEl.currentTime;
   if(syncBase === null){ syncBase = {c, a}; return; }
