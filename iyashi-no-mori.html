@@ -387,8 +387,10 @@
   }
   @media (max-width:640px){
     .moon{width:84px;height:84px;right:7%;}
-    /* メニューは左寄せにし、右上の月と重ならないよう月ぶんの幅を空けておく */
-    #controls{left:8px;transform:none;justify-content:flex-start;max-width:calc(100vw - 130px);}
+    /* メニューは左寄せにし、右上の月と重ならないよう月ぶんの幅を空けておく。
+       複数行に折り返すためカプセル形状(99px)はやめ、収まりの良い角丸四角にする */
+    #controls{left:8px;transform:none;justify-content:flex-start;
+      max-width:calc(100vw - 130px);border-radius:18px;padding:12px 14px;}
     .animal{transform:scale(.8);}
     .guest{font-size:32px;}
     /* スタート画面を1画面に収める：カードを低く、余白と文字を詰める */
@@ -730,7 +732,7 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v55";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v57";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -1597,7 +1599,7 @@ async function startMusic(mode){
   const token = ++renderToken;
   try{
     if(musicURLMode !== mode || !musicURL){
-      showToast("♪ 調べに念を込めています…");
+      showToast("♪ 調べに念を込めています…", 4800);
       const url = await renderModeToURL(mode);
       if(token !== renderToken){ URL.revokeObjectURL(url); return; } // 別の曲へ切り替え済み
       if(musicURL) URL.revokeObjectURL(musicURL);
