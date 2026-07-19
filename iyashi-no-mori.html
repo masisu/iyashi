@@ -67,11 +67,11 @@
     transition:transform .5s cubic-bezier(.34,1.56,.64,1);
   }
   #rabbit.show{transform:translateX(-50%) scale(1);}
-  .pestle{transform-origin:58px 46px;}
+  .pestle{transform-origin:59px 48px;} /* 支点＝両手の握り位置。振ってもきねが手から離れない */
   #rabbit.pounding .pestle{animation:pound .55s ease-in-out 4;}
   #rabbit.party .pestle{animation:pound .5s ease-in-out infinite;}
-  @keyframes pound{0%,100%{transform:rotate(0deg);}45%{transform:rotate(-58deg);}62%{transform:rotate(10deg);}}
-  #rabbit.pounding #mochi,#rabbit.party #mochi{animation:mochisquish .55s ease-in-out infinite;transform-origin:45px 66px;}
+  @keyframes pound{0%,100%{transform:rotate(0deg);}45%{transform:rotate(-107deg);}62%{transform:rotate(8deg);}}
+  #rabbit.pounding #mochi,#rabbit.party #mochi{animation:mochisquish .55s ease-in-out infinite;transform-origin:37px 66px;}
   @keyframes mochisquish{0%,40%,100%{transform:scale(1,1);}60%{transform:scale(1.25,.55);}}
 
   /* ========== 動物 ========== */
@@ -409,24 +409,26 @@
   <div class="moon" id="moonEl" role="button" tabindex="0" aria-label="お月さま">
     <div id="rabbit" aria-hidden="true">
       <svg width="90" height="88" viewBox="0 0 90 88">
-        <!-- 臼と餅 -->
-        <path d="M28 66 L62 66 L58 84 L32 84 Z" fill="#8a5a3a"/>
-        <ellipse cx="45" cy="66" rx="17" ry="5" fill="#6e4226"/>
-        <ellipse id="mochi" cx="45" cy="64" rx="10" ry="4.5" fill="#fff"/>
+        <!-- 臼と餅（うさぎとの間に少し隙間を空けた配置） -->
+        <path d="M20 66 L54 66 L50 84 L24 84 Z" fill="#8a5a3a"/>
+        <ellipse cx="37" cy="66" rx="17" ry="5" fill="#6e4226"/>
+        <ellipse id="mochi" cx="37" cy="64" rx="10" ry="4.5" fill="#fff"/>
         <!-- うさぎ -->
-        <ellipse cx="66" cy="60" rx="13" ry="15" fill="#f2eefc"/>
-        <circle cx="63" cy="38" r="10" fill="#f2eefc"/>
-        <path d="M58 30 Q54 12 60 10 Q65 12 63 30 Z" fill="#f2eefc"/>
-        <path d="M67 30 Q69 10 74 12 Q77 16 71 31 Z" fill="#f2eefc"/>
-        <path d="M59 28 Q57 16 60 14 Q62 16 61 28 Z" fill="#ffb8c6" opacity=".8"/>
-        <circle cx="60" cy="37" r="1.6" fill="#3a3050"/>
-        <circle cx="57" cy="42" r="2.5" fill="#ffb0be" opacity=".7"/>
+        <ellipse cx="70" cy="60" rx="13" ry="15" fill="#f2eefc"/>
+        <circle cx="67" cy="38" r="10" fill="#f2eefc"/>
+        <path d="M62 30 Q58 12 64 10 Q69 12 67 30 Z" fill="#f2eefc"/>
+        <path d="M71 30 Q73 10 78 12 Q81 16 75 31 Z" fill="#f2eefc"/>
+        <path d="M63 28 Q61 16 64 14 Q66 16 65 28 Z" fill="#ffb8c6" opacity=".8"/>
+        <circle cx="64" cy="37" r="1.6" fill="#3a3050"/>
+        <circle cx="61" cy="42" r="2.5" fill="#ffb0be" opacity=".7"/>
+        <!-- きね：胸の前で構え、振り下ろし（pound -107°）で上端の頭が餅(37,64)に当たる -->
         <g class="pestle">
-          <!-- ハンマーの頭は柄の下端側に置く。振り下ろし（pound -58°）で頭が餅(45,64)に当たる配置 -->
-          <rect x="40" y="28" width="7" height="30" rx="3.5" fill="#c98a4b" transform="rotate(35 58 46)"/>
-          <rect x="36" y="51" width="15" height="13" rx="6" fill="#a9703a" transform="rotate(35 58 46)"/>
-          <ellipse cx="58" cy="47" rx="4.5" ry="3.5" fill="#f2eefc"/>
+          <rect x="56.5" y="25" width="5" height="31" rx="2.5" fill="#c98a4b" transform="rotate(-10 59 48)"/>
+          <rect x="51.5" y="18" width="15" height="12" rx="6" fill="#a9703a" transform="rotate(-10 59 48)"/>
         </g>
+        <!-- 両手。回転支点(59,48)を挟んで描くので、きねが振れても手から離れない -->
+        <ellipse cx="58.5" cy="45" rx="4" ry="3.3" fill="#f2eefc"/>
+        <ellipse cx="59.5" cy="51" rx="4" ry="3.3" fill="#f2eefc"/>
       </svg>
     </div>
   </div>
@@ -734,10 +736,23 @@ let noiseBuf=null, windBuf=null;
 let bus=null; // 演奏用バス。気分変更時にバスごとフェードアウトして音を止める
 let msDest=null, audioEl=null, directOut=false; // バックグラウンド再生用の<audio>出力
 let softClip=null; // 音割れ防止のソフトクリッパー
-let dryOut=null;   // 前面表示中の直接出力ゲート（背面では0に絞り<audio>側と入れ替える）
-let iosLegacy=false; // iOSは<audio>のvolumeをJSから変えられないため常時<audio>経由の従来方式
-let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（ドリフト監視）
+let iosLegacy=false;  // iOSのみ<audio>経由で音を出す従来方式（画面ロック中の再生継続に必要）
+let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（iOS従来方式のドリフト監視）
 let elFlushing=false; // <audio>繋ぎ直し中に発生するpauseイベントを無視するためのフラグ
+
+/* 「メディア再生中」アンカー用の無音WAV（8kHz/8bit/モノラル1秒）を生成 */
+function makeSilentWav(){
+  const rate=8000, n=rate;
+  const buf=new ArrayBuffer(44+n), v=new DataView(buf);
+  const w=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i)); };
+  w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVEfmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate,true);
+  v.setUint16(32,1,true); v.setUint16(34,8,true);
+  w(36,"data"); v.setUint32(40,n,true);
+  for(let i=0;i<n;i++) v.setUint8(44+i,128); // 8bitの無音は128
+  return URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
+}
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
@@ -766,36 +781,35 @@ function initAudio(){
     directOut = true;
     softClip.connect(ctx.destination);
   }else{
-    // バックグラウンド再生用に、MediaStream経由の<audio>要素を常時用意しておく。
-    // ブラウザに「メディア再生中」と認識させることで、画面オフでも再生が継続される
-    msDest = ctx.createMediaStreamDestination();
-    softClip.connect(msDest);
+    /* MediaStream→<audio>のライブストリーム再生は、Pixel 10 Pro実機で
+       「バッファが空だとプツプツ音切れ／溜まると追いつき早回しで音痴」となり、
+       音を流す経路としては使い物にならないことが確認された。
+       そこで音そのものは常にWebAudioから直接出力し（前面・背面とも）、
+       <audio>は無音ループを再生し続ける「メディア再生中」アンカーとして使う。
+       これによりブラウザが画面オフでも再生継続を許可し、メディア通知も出る。
+       iOSだけは<audio>経由でないと画面ロックで音が止まるため従来方式を維持 */
+    iosLegacy = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+                (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
     audioEl = document.createElement("audio");
-    audioEl.srcObject = msDest.stream;
     audioEl.setAttribute("playsinline","");
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
+    if(iosLegacy){
+      msDest = ctx.createMediaStreamDestination();
+      softClip.connect(msDest);
+      audioEl.srcObject = msDest.stream;
+    }else{
+      softClip.connect(ctx.destination);
+      audioEl.src = makeSilentWav();
+      audioEl.loop = true;
+    }
     audioEl.addEventListener("pause", ()=>{
       if(elFlushing || !playing) return; // 繋ぎ直し中のpauseは正常動作なので無視
-      // 前面表示中の音は直接出力が担っている。裏方の<audio>が勝手に止まっても
-      // 演奏は止めず、そっと再開だけ試みる（通知バーからの停止操作は背面時に来る）
-      if(dryOut && !document.hidden){ ensureAudioOut(false); return; }
+      // 前面表示中に無音アンカーが勝手に止まっても演奏は続くので、静かに再開だけ試みる
+      if(!iosLegacy && !document.hidden){ ensureAudioOut(false); return; }
       // 電話着信などで<audio>側が止まった場合は、エンジンを追従して止める
       mediaPause();
     });
-    // <audio>のライブストリーム再生はスマホだと音切れ（プツプツ）が出やすい
-    // （Pixel 10 Proでも発生。?direct=1の直接出力では出ないことを実機で確認済み）。
-    // そこで画面表示中はスピーカーへ直接出力し、<audio>側は音量0のまま裏で回しておく。
-    // 背面・画面オフになった瞬間に<audio>側へ入れ替えてバックグラウンド再生を保つ。
-    // iOSは<audio>のvolumeをJSから変えられないため、従来どおり常時<audio>経由
-    iosLegacy = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-                (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-    if(!iosLegacy){
-      dryOut = ctx.createGain();
-      softClip.connect(dryOut); dryOut.connect(ctx.destination);
-      document.addEventListener("visibilitychange", updateOutputRoute);
-      updateOutputRoute();
-    }
   }
 
   wet = ctx.createGain(); wet.gain.value = 0.34;
@@ -828,40 +842,16 @@ function initAudio(){
   }
 }
 
-/* <audio>のライブストリームを繋ぎ直し、溜まった遅延バッファを捨てて最新位置に合わせる */
+/* <audio>のライブストリームを繋ぎ直し、溜まった遅延バッファを捨てて最新位置に合わせる
+   （iOS従来方式でのみ使用。無音アンカー方式ではmsDestがnullのため何もしない） */
 function flushAudioEl(){
   if(!audioEl || !msDest) return;
   elFlushing = true;
   audioEl.srcObject = null;
   audioEl.srcObject = msDest.stream;
   syncBase = null;
-  audioEl.play().catch(()=>{
-    // 背面で<audio>を再生し直せなかった場合は直接出力へ戻して無音を避ける
-    if(dryOut && document.hidden){
-      dryOut.gain.cancelScheduledValues(ctx.currentTime);
-      dryOut.gain.setValueAtTime(1, ctx.currentTime);
-    }
-  });
+  audioEl.play().catch(()=>{});
   setTimeout(()=>{ elFlushing = false; }, 500);
-}
-
-/* 前面＝直接出力／背面＝<audio>経由の出力切り替え。二重に鳴らないよう常に片方だけ有効にする */
-function updateOutputRoute(){
-  if(!ctx || !dryOut || !audioEl) return;
-  const hidden = document.hidden;
-  const t = ctx.currentTime;
-  dryOut.gain.cancelScheduledValues(t);
-  dryOut.gain.setValueAtTime(dryOut.gain.value, t);
-  dryOut.gain.linearRampToValueAtTime(hidden ? 0.0001 : 1, t + 0.05); // クリック音防止の短いランプ
-  if(hidden){
-    // 背面へ切り替わる瞬間、<audio>側に溜まった遅延を捨てて最新位置から鳴らす。
-    // 音量0の裏回し中は再生消費が保証されず遅延が溜まることがあり、そのまま鳴らすと
-    // ブラウザの「追いつき再生（早回し）」で音程が上ずって聞こえるため（背面時の音痴対策）
-    flushAudioEl();
-    audioEl.volume = 1;
-  }else{
-    audioEl.volume = 0;
-  }
 }
 
 /* 演奏音の出口。バスがあればバスへ、なければ直接マスターへ */
@@ -885,11 +875,11 @@ function ensureAudioOut(allowFallback){
   if(!audioEl) return;
   const p = audioEl.play();
   if(p) p.catch(()=>{
-    // <audio>再生が拒否された環境では従来どおり直接出力にフォールバック。
+    // <audio>が音を運ぶiOS従来方式で再生が拒否された場合のみ、直接出力にフォールバック。
     // ただしユーザー操作起点の呼び出しに限る（起動時ウォームアップの拒否は
     // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）。
-    // 前面直接出力方式（dryOutあり）では既に直接出力があるため二重接続しない
-    if(allowFallback && !directOut && !dryOut){ directOut = true; softClip.connect(ctx.destination); }
+    // 無音アンカー方式は音がもともと直接出力なので、アンカー再生失敗でも何もしない
+    if(allowFallback && !directOut && iosLegacy){ directOut = true; softClip.connect(ctx.destination); }
   });
 }
 
@@ -917,7 +907,8 @@ document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:
    「追いつき再生（わずかな早回し）」が起こり、だんだん音程がずれて聞こえる。
    Web Audio側の時計と再生位置のズレを監視し、大きくなったら繋ぎ直してリセットする */
 setInterval(()=>{
-  if(!ctx || !audioEl || audioEl.paused || directOut){ syncBase = null; return; }
+  // ドリフト監視はiOS従来方式（<audio>が音を運ぶ場合）のみ。無音アンカーには不要
+  if(!ctx || !audioEl || !msDest || audioEl.paused || directOut){ syncBase = null; return; }
   const c = ctx.currentTime, a = audioEl.currentTime;
   if(syncBase === null){ syncBase = {c, a}; return; }
   const drift = (c - syncBase.c) - (a - syncBase.a);
