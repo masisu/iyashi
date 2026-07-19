@@ -728,6 +728,8 @@ let noiseBuf=null, windBuf=null;
 let bus=null; // 演奏用バス。気分変更時にバスごとフェードアウトして音を止める
 let msDest=null, audioEl=null, directOut=false; // バックグラウンド再生用の<audio>出力
 let softClip=null; // 音割れ防止のソフトクリッパー
+let dryOut=null;   // 前面表示中の直接出力ゲート（背面では0に絞り<audio>側と入れ替える）
+let iosLegacy=false; // iOSは<audio>のvolumeをJSから変えられないため常時<audio>経由の従来方式
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
@@ -756,8 +758,8 @@ function initAudio(){
     directOut = true;
     softClip.connect(ctx.destination);
   }else{
-    // 出力はMediaStream経由で<audio>要素へ流す。ブラウザに「メディア再生中」と
-    // 認識させることで、画面オフ・バックグラウンドでも再生が継続される
+    // バックグラウンド再生用に、MediaStream経由の<audio>要素を常時用意しておく。
+    // ブラウザに「メディア再生中」と認識させることで、画面オフでも再生が継続される
     msDest = ctx.createMediaStreamDestination();
     softClip.connect(msDest);
     audioEl = document.createElement("audio");
@@ -765,8 +767,27 @@ function initAudio(){
     audioEl.setAttribute("playsinline","");
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
-    // 電話着信などで<audio>側が勝手に止まった場合も、エンジンを追従して止める
-    audioEl.addEventListener("pause", ()=>{ if(playing) mediaPause(); });
+    audioEl.addEventListener("pause", ()=>{
+      if(!playing) return;
+      // 前面表示中の音は直接出力が担っている。裏方の<audio>が勝手に止まっても
+      // 演奏は止めず、そっと再開だけ試みる（通知バーからの停止操作は背面時に来る）
+      if(dryOut && !document.hidden){ ensureAudioOut(false); return; }
+      // 電話着信などで<audio>側が止まった場合は、エンジンを追従して止める
+      mediaPause();
+    });
+    // <audio>のライブストリーム再生はスマホだと音切れ（プツプツ）が出やすい
+    // （Pixel 10 Proでも発生。?direct=1の直接出力では出ないことを実機で確認済み）。
+    // そこで画面表示中はスピーカーへ直接出力し、<audio>側は音量0のまま裏で回しておく。
+    // 背面・画面オフになった瞬間に<audio>側へ入れ替えてバックグラウンド再生を保つ。
+    // iOSは<audio>のvolumeをJSから変えられないため、従来どおり常時<audio>経由
+    iosLegacy = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+                (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+    if(!iosLegacy){
+      dryOut = ctx.createGain();
+      softClip.connect(dryOut); dryOut.connect(ctx.destination);
+      document.addEventListener("visibilitychange", updateOutputRoute);
+      updateOutputRoute();
+    }
   }
 
   wet = ctx.createGain(); wet.gain.value = 0.34;
@@ -799,6 +820,17 @@ function initAudio(){
   }
 }
 
+/* 前面＝直接出力／背面＝<audio>経由の出力切り替え。二重に鳴らないよう常に片方だけ有効にする */
+function updateOutputRoute(){
+  if(!ctx || !dryOut || !audioEl) return;
+  const hidden = document.hidden;
+  const t = ctx.currentTime;
+  dryOut.gain.cancelScheduledValues(t);
+  dryOut.gain.setValueAtTime(dryOut.gain.value, t);
+  dryOut.gain.linearRampToValueAtTime(hidden ? 0.0001 : 1, t + 0.05); // クリック音防止の短いランプ
+  audioEl.volume = hidden ? 1 : 0;
+}
+
 /* 演奏音の出口。バスがあればバスへ、なければ直接マスターへ */
 function toBus(node){
   if(bus){ node.connect(bus); }
@@ -822,8 +854,9 @@ function ensureAudioOut(allowFallback){
   if(p) p.catch(()=>{
     // <audio>再生が拒否された環境では従来どおり直接出力にフォールバック。
     // ただしユーザー操作起点の呼び出しに限る（起動時ウォームアップの拒否は
-    // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）
-    if(allowFallback && !directOut){ directOut = true; softClip.connect(ctx.destination); }
+    // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）。
+    // 前面直接出力方式（dryOutあり）では既に直接出力があるため二重接続しない
+    if(allowFallback && !directOut && !dryOut){ directOut = true; softClip.connect(ctx.destination); }
   });
 }
 
@@ -853,6 +886,9 @@ document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:
 let syncBase = null;
 setInterval(()=>{
   if(!ctx || !audioEl || audioEl.paused || directOut){ syncBase = null; return; }
+  // 前面直接出力方式では、<audio>が実際に鳴っている背面中に繋ぎ直すと音が乱れる。
+  // 音量0で裏回ししている前面のときだけ実施する（ズレは前面復帰時にまとめて解消）
+  if(dryOut && document.hidden) return;
   const c = ctx.currentTime, a = audioEl.currentTime;
   if(syncBase === null){ syncBase = {c, a}; return; }
   const drift = (c - syncBase.c) - (a - syncBase.a);
