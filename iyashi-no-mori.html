@@ -729,6 +729,42 @@ const MODES = {
 };
 let currentMode = null;
 
+/* ---------- バージョン表記と実機診断ログ ---------- */
+const APP_VER = "v53";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
+const dbgLines = [];
+let dbgEl = null;
+/* ログは常時記録してlocalStorageに残す（軽量）。?debug=1のときだけ画面に表示。
+   画面オフ中の挙動を、復帰後にログで追えるようにするためのもの */
+function dlog(msg){
+  const line = (performance.now()/1000).toFixed(1)+"s "+msg;
+  dbgLines.push(line);
+  if(dbgLines.length>300) dbgLines.shift();
+  try{ localStorage.setItem("iyashiLog", dbgLines.join("\n")); }catch(e){}
+  if(dbgEl){ dbgEl.textContent = dbgLines.slice(-40).join("\n"); dbgEl.scrollTop = dbgEl.scrollHeight; }
+}
+if(DEBUG){
+  dbgEl = document.createElement("pre");
+  dbgEl.style.cssText = "position:fixed;left:4px;bottom:4px;width:72vw;height:40vh;overflow:auto;"+
+    "background:rgba(0,0,0,.78);color:#9f9;font-size:10px;line-height:1.45;z-index:99;"+
+    "padding:6px;border-radius:8px;white-space:pre-wrap;";
+  document.body.appendChild(dbgEl);
+  // タップでログ全文をクリップボードへ
+  dbgEl.addEventListener("click", ()=>{
+    if(navigator.clipboard) navigator.clipboard.writeText(dbgLines.join("\n"))
+      .then(()=>showToast("ログをコピーしました")).catch(()=>{});
+  });
+  const prev = localStorage.getItem("iyashiLog");
+  if(prev) dbgLines.push("== 前回のログ（末尾60行）==", ...prev.split("\n").slice(-60), "== ここから今回 ==");
+  dlog("開始 "+APP_VER+" "+navigator.userAgent);
+  setInterval(()=>{
+    if(ctx) dlog("tick ctx="+ctx.state+" el="+(audioEl?(audioEl.paused?"停止":"再生")+"/"+audioEl.currentTime.toFixed(1):"なし")+" hidden="+document.hidden);
+  }, 5000);
+}
+document.addEventListener("visibilitychange", ()=>dlog("visibility="+(document.hidden?"hidden":"visible")));
+// スタート画面の注意書き末尾にバージョンを表示（実機で更新が届いたか確認できるように）
+document.querySelector("#startScreen .fine").insertAdjacentHTML("beforeend", "<br>"+APP_VER);
+
 /* ---------- オーディオ基盤 ---------- */
 let ctx=null, master=null, wet=null, delayA=null, playing=false;
 let phraseTimer=null, chordTimer=null;
@@ -748,6 +784,8 @@ function initAudio(){
   // 出力バッファを大きめに取り、長時間再生時の処理落ちノイズ（プチプチ音）を防ぐ
   const AC = window.AudioContext||window.webkitAudioContext;
   try{ ctx = new AC({latencyHint:"playback"}); }catch(e){ ctx = new AC(); }
+  dlog("initAudio state="+ctx.state+" sr="+ctx.sampleRate);
+  ctx.onstatechange = ()=>dlog("ctx.state="+ctx.state);
   master = ctx.createGain();
   master.gain.value = 0.7;
   // 音が重なった瞬間の音割れノイズを防ぐソフトクリッパー
@@ -793,6 +831,11 @@ function initAudio(){
     audioEl.setAttribute("playsinline","");
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
+    // 実機診断用：<audio>の再生状態の変化をすべて記録する
+    ["play","playing","pause","stalled","waiting","suspend","emptied","ratechange"].forEach(ev=>{
+      audioEl.addEventListener(ev, ()=>dlog("<audio> "+ev+
+        (ev==="ratechange" ? " rate="+audioEl.playbackRate.toFixed(3) : "")));
+    });
     audioEl.addEventListener("pause", ()=>{
       if(elFlushing || !playing) return; // 繋ぎ直し中のpauseは正常動作なので無視
       // 前面中の音は直接出力が担っているので、演奏は止めず<audio>の再開だけ試みる
@@ -858,6 +901,7 @@ function updateOutputRoute(){
    （ドリフト監視から使用。前面中はストリームが実質無音なので繋ぎ直しは聞こえない） */
 function flushAudioEl(){
   if(!audioEl || !msDest) return;
+  dlog("flushAudioEl（ストリーム繋ぎ直し）");
   elFlushing = true;
   audioEl.srcObject = null;
   audioEl.srcObject = msDest.stream;
@@ -886,7 +930,8 @@ function killBus(){
 function ensureAudioOut(allowFallback){
   if(!audioEl) return;
   const p = audioEl.play();
-  if(p) p.catch(()=>{
+  if(p) p.then(()=>dlog("<audio>.play OK")).catch(()=>{
+    dlog("<audio>.play 拒否 fallback="+!!allowFallback);
     // <audio>が音を運ぶiOS従来方式で再生が拒否された場合のみ、直接出力にフォールバック。
     // ただしユーザー操作起点の呼び出しに限る（起動時ウォームアップの拒否は
     // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）。
@@ -925,6 +970,7 @@ setInterval(()=>{
   const c = ctx.currentTime, a = audioEl.currentTime;
   if(syncBase === null){ syncBase = {c, a}; return; }
   const drift = (c - syncBase.c) - (a - syncBase.a);
+  dlog("drift="+drift.toFixed(3));
   if(Math.abs(drift) > 0.35) flushAudioEl(); // 溜まったバッファを捨てて繋ぎ直す
 }, 15000);
 let artworkURL;
@@ -970,6 +1016,7 @@ function updateMediaSession(){
 /* 通知バー・イヤホンからの一時停止／再開 */
 function mediaPause(){
   if(!playing) return;
+  dlog("mediaPause（演奏停止）");
   stopMusic();
   if(audioEl) audioEl.pause();
   if(ctx && ctx.state==="running") ctx.suspend();
@@ -1508,6 +1555,7 @@ function playPad(chordMidis, when, dur){
 /* ---------- 生成演奏エンジン ---------- */
 function startMusic(mode){
   initAudio();
+  dlog("startMusic "+mode.label);
   if(ctx.state==="suspended") ctx.resume();
   stopMusic();
   playing = true;
