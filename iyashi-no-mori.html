@@ -730,7 +730,7 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v54";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v55";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -767,101 +767,48 @@ document.querySelector("#startScreen .fine").insertAdjacentHTML("beforeend", "<b
 
 /* ---------- オーディオ基盤 ---------- */
 let ctx=null, master=null, wet=null, delayA=null, playing=false;
-let phraseTimer=null, chordTimer=null;
 let noiseBuf=null, windBuf=null;
-let bus=null; // 演奏用バス。気分変更時にバスごとフェードアウトして音を止める
-let msDest=null, audioEl=null, directOut=false; // バックグラウンド再生用の<audio>出力
-let softClip=null; // 音割れ防止のソフトクリッパー
-let iosLegacy=false;  // iOSは常時<audio>経由で音を出す（画面ロック中の再生継続に必要）
-let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（ドリフト監視）
-let elFlushing=false; // <audio>繋ぎ直し中に発生するpauseイベントを無視するためのフラグ
-let dryGate=null, streamGate=null; // 前面=直接出力／背面=<audio>ストリームの切り替えゲート
+let bus=null; // 効果音は通常bus=nullでmaster+wetへ（toBus参照）。オフラインレンダリング中だけ演奏バスが入る
+let audioEl=null;   // 事前レンダリングした曲を再生する<audio>
+let softClip=null;  // 音割れ防止のソフトクリッパー
+let elBusy=false;   // <audio>のsrc差し替え中はpauseイベントを無視するためのフラグ
+let musicURL=null, musicURLMode=null; // レンダリング済み曲のBlob URLと対応モード
+let renderToken=0;  // 曲切替の連打時に古いレンダリング結果を捨てるための世代番号
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
 function initAudio(){
   if(ctx) return;
-  // 出力バッファを大きめに取り、長時間再生時の処理落ちノイズ（プチプチ音）を防ぐ
+  // このコンテキストは効果音（動物・演出）とレンダリング素材用。
+  // 曲そのものはOfflineAudioContextで事前レンダリングした音声ファイルを
+  // <audio>で再生する（「演奏エンジン」セクション参照）
   const AC = window.AudioContext||window.webkitAudioContext;
   try{ ctx = new AC({latencyHint:"playback"}); }catch(e){ ctx = new AC(); }
   dlog("initAudio state="+ctx.state+" sr="+ctx.sampleRate);
   ctx.onstatechange = ()=>dlog("ctx.state="+ctx.state);
   master = ctx.createGain();
   master.gain.value = 0.7;
-  // 音が重なった瞬間の音割れノイズを防ぐソフトクリッパー
-  // （振幅0.6までは素通し、それ以上だけ滑らかに丸める）
   softClip = ctx.createWaveShaper();
-  const CN=2048, curve=new Float32Array(CN), knee=0.6;
-  for(let i=0;i<CN;i++){
-    const x=i/(CN-1)*2-1, ax=Math.abs(x);
-    curve[i]=Math.sign(x)*(ax<=knee ? ax : knee+(1-knee)*Math.tanh((ax-knee)/(1-knee)));
-  }
-  softClip.curve=curve; softClip.oversample="2x";
+  softClip.curve = makeClipCurve(); softClip.oversample = "2x";
   master.connect(softClip);
-  // 切り分け用の診断モード：URLに ?direct=1 を付けると<audio>経由をやめて
-  // スピーカーへ直接出力する。プツプツ音がMediaStream→<audio>の再生経路
-  // 由来かどうかを実機で確認するためのもの
-  // （このモード中はバックグラウンド再生・ロック画面操作は効かない）
-  if(new URLSearchParams(location.search).get("direct")==="1"){
-    directOut = true;
-    softClip.connect(ctx.destination);
-  }else{
-    /* 実機（Pixel 10 Pro）での検証結果まとめ：
-       ・MediaStream→<audio>経路は、バッファが空だとプツプツ／溜まると追いつき早回しで音痴
-       　（ただし定常状態に達していれば背面再生は安定する）
-       ・WebAudio直接出力は前面では完璧だが、画面オフでは間欠的に止まる（無音アンカーでも不可）
-       そこで「前面＝直接出力、背面＝<audio>ストリーム」の役割分担とし、切り替えは
-       <audio>要素には一切触れず、WebAudioグラフのゲインだけで行う。<audio>は起動時から
-       音量1で再生しっぱなしにし、前面中は耳に聞こえないキープアライブ信号だけを流すことで、
-       ストリーム再生経路を常に消費が動いている定常状態（温かい状態）に保ち続ける */
-    iosLegacy = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
-                (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-    msDest = ctx.createMediaStreamDestination();
-    dryGate = ctx.createGain();
-    streamGate = ctx.createGain();
-    softClip.connect(dryGate); dryGate.connect(ctx.destination);
-    softClip.connect(streamGate); streamGate.connect(msDest);
-    // キープアライブ信号：35Hz・-54dB。スピーカーでは物理的に再生されず耳にも聞こえないが、
-    // ストリームが「完全な無音」になって再生経路がアイドル化・冷却するのを防ぐ
-    const ka = ctx.createOscillator(); ka.frequency.value = 35;
-    const kaG = ctx.createGain(); kaG.gain.value = 0.002;
-    ka.connect(kaG); kaG.connect(msDest); ka.start();
-    audioEl = document.createElement("audio");
-    audioEl.srcObject = msDest.stream;
-    audioEl.setAttribute("playsinline","");
-    audioEl.style.display = "none";
-    document.body.appendChild(audioEl);
-    // 実機診断用：<audio>の再生状態の変化をすべて記録する
-    ["play","playing","pause","stalled","waiting","suspend","emptied","ratechange"].forEach(ev=>{
-      audioEl.addEventListener(ev, ()=>dlog("<audio> "+ev+
-        (ev==="ratechange" ? " rate="+audioEl.playbackRate.toFixed(3) : "")));
-    });
-    audioEl.addEventListener("pause", ()=>{
-      if(elFlushing || !playing) return; // 繋ぎ直し中のpauseは正常動作なので無視
-      // 前面中の音は直接出力が担っているので、演奏は止めず<audio>の再開だけ試みる
-      if(!iosLegacy && !document.hidden){ ensureAudioOut(false); return; }
-      // 電話着信などで<audio>側が止まった場合は、エンジンを追従して止める
-      mediaPause();
-    });
-    if(iosLegacy){
-      // iOSは直接出力だと画面ロックで音が止まるため、常時ストリーム経由で音を出す
-      dryGate.gain.value = 0; streamGate.gain.value = 1;
-    }else{
-      dryGate.gain.value = 1; streamGate.gain.value = 0;
-      document.addEventListener("visibilitychange", updateOutputRoute);
-    }
-  }
+  softClip.connect(ctx.destination);
+  buildWetGraph();
 
-  wet = ctx.createGain(); wet.gain.value = 0.34;
-  delayA = ctx.createDelay(2); delayA.delayTime.value = 0.42;
-  const fbA = ctx.createGain(); fbA.gain.value = 0.42;
-  const delayB = ctx.createDelay(2); delayB.delayTime.value = 0.63;
-  const fbB = ctx.createGain(); fbB.gain.value = 0.3;
-  const damp = ctx.createBiquadFilter(); damp.type="lowpass"; damp.frequency.value=2600;
-  wet.connect(delayA); delayA.connect(damp); damp.connect(fbA); fbA.connect(delayA);
-  delayA.connect(master);
-  wet.connect(delayB); delayB.connect(fbB); fbB.connect(delayB);
-  delayB.connect(master);
+  // 曲再生用の<audio>。事前レンダリング済みの音声（Blob URL）を通常のファイルとして流す。
+  // ライブ生成をやめた理由：スマホの画面オフ時はWebAudio直接出力もMediaStream→<audio>も
+  // 安定しない（プツプツ・停止・早回し音痴）ことが実機検証で確定しており、
+  // 画面オフで確実に動くのは「普通の音声ファイルの再生」だけのため
+  audioEl = document.createElement("audio");
+  audioEl.setAttribute("playsinline","");
+  audioEl.style.display = "none";
+  document.body.appendChild(audioEl);
+  // 実機診断用：<audio>の再生状態の変化を記録する
+  ["play","playing","pause","stalled","waiting","suspend","emptied","ratechange"].forEach(ev=>{
+    audioEl.addEventListener(ev, ()=>dlog("<audio> "+ev+
+      (ev==="ratechange" ? " rate="+audioEl.playbackRate.toFixed(3) : "")));
+  });
+  // 通知バーからの停止や電話着信で<audio>が止まったら、アプリの状態も追従させる
+  audioEl.addEventListener("pause", ()=>{ if(!elBusy && playing) mediaPause(); });
 
   noiseBuf = ctx.createBuffer(1, ctx.sampleRate*0.5, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -882,32 +829,29 @@ function initAudio(){
   }
 }
 
-/* 前面＝直接出力／背面＝<audio>ストリームの出力切り替え。
-   <audio>要素の音量や接続には一切触れず、WebAudioグラフのゲインだけで入れ替える
-   （要素側の状態をいじる方式は、音量0で消費が止まりバッファ暴走→音痴、
-   　繋ぎ直しで冷却→プツプツ、と実機検証でことごとくNGだった） */
-function updateOutputRoute(){
-  if(!ctx || !dryGate || iosLegacy) return;
-  const hidden = document.hidden, t = ctx.currentTime;
-  dryGate.gain.cancelScheduledValues(t);
-  dryGate.gain.setValueAtTime(dryGate.gain.value, t);
-  dryGate.gain.linearRampToValueAtTime(hidden ? 0 : 1, t + 0.05);   // クリック音防止の短いランプ
-  streamGate.gain.cancelScheduledValues(t);
-  streamGate.gain.setValueAtTime(streamGate.gain.value, t);
-  streamGate.gain.linearRampToValueAtTime(hidden ? 1 : 0, t + 0.05);
+/* ソフトクリッパーの伝達カーブ（振幅0.6までは素通し、それ以上だけ滑らかに丸める） */
+function makeClipCurve(){
+  const CN=2048, curve=new Float32Array(CN), knee=0.6;
+  for(let i=0;i<CN;i++){
+    const x=i/(CN-1)*2-1, ax=Math.abs(x);
+    curve[i]=Math.sign(x)*(ax<=knee ? ax : knee+(1-knee)*Math.tanh((ax-knee)/(1-knee)));
+  }
+  return curve;
 }
 
-/* <audio>のライブストリームを繋ぎ直し、溜まった遅延バッファを捨てて最新位置に合わせる
-   （ドリフト監視から使用。前面中はストリームが実質無音なので繋ぎ直しは聞こえない） */
-function flushAudioEl(){
-  if(!audioEl || !msDest) return;
-  dlog("flushAudioEl（ストリーム繋ぎ直し）");
-  elFlushing = true;
-  audioEl.srcObject = null;
-  audioEl.srcObject = msDest.stream;
-  syncBase = null;
-  audioEl.play().catch(()=>{});
-  setTimeout(()=>{ elFlushing = false; }, 500);
+/* エコー（wet→2系統ディレイ→master）を現在のctx上に構築する。
+   効果音用ctxとオフラインレンダリングの両方から使う（wet/delayAのグローバルを更新） */
+function buildWetGraph(){
+  wet = ctx.createGain(); wet.gain.value = 0.34;
+  delayA = ctx.createDelay(2); delayA.delayTime.value = 0.42;
+  const fbA = ctx.createGain(); fbA.gain.value = 0.42;
+  const delayB = ctx.createDelay(2); delayB.delayTime.value = 0.63;
+  const fbB = ctx.createGain(); fbB.gain.value = 0.3;
+  const damp = ctx.createBiquadFilter(); damp.type="lowpass"; damp.frequency.value=2600;
+  wet.connect(delayA); delayA.connect(damp); damp.connect(fbA); fbA.connect(delayA);
+  delayA.connect(master);
+  wet.connect(delayB); delayB.connect(fbB); fbB.connect(delayB);
+  delayB.connect(master);
 }
 
 /* 演奏音の出口。バスがあればバスへ、なければ直接マスターへ */
@@ -915,71 +859,20 @@ function toBus(node){
   if(bus){ node.connect(bus); }
   else{ node.connect(master); node.connect(wet); }
 }
-/* 現在のバスをフェードアウトして破棄（予約済みの音もまとめて消える） */
-function killBus(){
-  if(!bus || !ctx) return;
-  const b = bus; bus = null;
-  const now = ctx.currentTime;
-  b.gain.cancelScheduledValues(now);
-  b.gain.setValueAtTime(b.gain.value, now);
-  b.gain.linearRampToValueAtTime(0.0001, now+0.5);
-  setTimeout(()=>{ try{ b.disconnect(); }catch(e){} }, 800);
-}
-
-/* ---------- バックグラウンド再生・Media Session ---------- */
-function ensureAudioOut(allowFallback){
-  if(!audioEl) return;
-  const p = audioEl.play();
-  if(p) p.then(()=>dlog("<audio>.play OK")).catch(()=>{
-    dlog("<audio>.play 拒否 fallback="+!!allowFallback);
-    // <audio>が音を運ぶiOS従来方式で再生が拒否された場合のみ、直接出力にフォールバック。
-    // ただしユーザー操作起点の呼び出しに限る（起動時ウォームアップの拒否は
-    // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）。
-    // 無音アンカー方式は音がもともと直接出力なので、アンカー再生失敗でも何もしない
-    if(allowFallback && !directOut && iosLegacy){ directOut = true; softClip.connect(ctx.destination); }
-  });
-}
-
-/* 再生開始直後の音切れ（プツプツ）対策のウォームアップ。
-   MediaStream→<audio>の再生経路は、動き出した直後は内部バッファがほぼ空で、
-   溜まりきるまでの十数秒はアンダーランによるプツプツ音が出やすい。
-   そこで曲を選ぶ前（起動直後／最初のタップ）から無音のままストリームを流し、
-   演奏が始まる頃にはバッファが満ちた安定状態になるようにする */
+/* ---------- 起動準備 ---------- */
+/* 効果音用コンテキストの準備。起動直後・最初のタップで済ませておくことで、
+   効果音の初発とレンダリング開始を速くする */
 function warmupAudio(){
   initAudio();
   if(ctx.state==="suspended"){
     const p = ctx.resume();
-    if(p) p.then(()=>ensureAudioOut(false)).catch(()=>{});
-  }else{
-    ensureAudioOut(false);
+    if(p) p.catch(()=>{});
   }
 }
-// インストール済みPWAや再生実績のあるサイトでは自動再生が許可されるため、まず起動時に試す
 warmupAudio();
-// 自動再生がブロックされる環境では、最初のタップ（曲選択のclickより先に発火）から温める
 document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:true});
 
-/* 長時間再生でのピッチずれ対策：
-   <audio>要素のライブストリーム再生は、処理落ちで内部バッファが溜まると
-   「追いつき再生（わずかな早回し）」が起こり、だんだん音程がずれて聞こえる。
-   Web Audio側の時計と再生位置のズレを監視し、大きくなったら繋ぎ直してリセットする */
-setInterval(()=>{
-  // ドリフト監視は常時実施。前面中の繋ぎ直しはストリームが実質無音なので聞こえず、
-  // これで遅延の蓄積を常に0.35秒以下に抑えておけば、背面に切り替わっても音痴にならない
-  if(!ctx || !audioEl || !msDest || audioEl.paused || directOut){ syncBase = null; return; }
-  const c = ctx.currentTime, a = audioEl.currentTime;
-  if(syncBase === null){ syncBase = {c, a}; return; }
-  const drift = (c - syncBase.c) - (a - syncBase.a);
-  dlog("drift="+drift.toFixed(3));
-  // 背面中は絶対に繋ぎ直さない。画面オフ直後はブラウザが溜まった遅延を
-  // 「早回し」で一気に消化するためドリフトが急変するが、そこで繋ぎ直すと
-  // 停止→冷間再開→プツプツ→また早回し…のループになる（v53実機ログで確認済み）。
-  // ズレの解消は前面復帰後にまとめて行う
-  if(document.hidden) return;
-  // 前面中の繋ぎ直しはストリームが実質無音で聞こえないため、閾値を低くして
-  // こまめに直す。背面切替時に早回しされる量（＝音程が揺れる量）を最小化できる
-  if(Math.abs(drift) > 0.15) flushAudioEl();
-}, 15000);
+/* ---------- Media Session ---------- */
 let artworkURL;
 function makeArtwork(){
   if(artworkURL !== undefined) return artworkURL;
@@ -1024,9 +917,7 @@ function updateMediaSession(){
 function mediaPause(){
   if(!playing) return;
   dlog("mediaPause（演奏停止）");
-  stopMusic();
-  if(audioEl) audioEl.pause();
-  if(ctx && ctx.state==="running") ctx.suspend();
+  stopMusic();  // <audio>の一時停止も内包。ctxは効果音用に動かしたままにする
   if("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
   updateBgmBtn();
 }
@@ -1559,49 +1450,50 @@ function playPad(chordMidis, when, dur){
   });
 }
 
-/* ---------- 生成演奏エンジン ---------- */
-function startMusic(mode){
-  initAudio();
-  dlog("startMusic "+mode.label);
-  if(ctx.state==="suspended") ctx.resume();
-  stopMusic();
-  playing = true;
-  ensureAudioOut(true);
-  updateMediaSession();
-  updateBgmBtn();
-  // 新しい演奏バスを用意（前の演奏はkillBus済み）
-  // 音数の多いモードはbusGainで全体を下げ、音割れの余裕（ヘッドルーム）を確保する
-  bus = ctx.createGain(); bus.gain.value = mode.busGain || 1;
-  bus.connect(master);
-  // エコーへ送る量はモードごとに調整可能（1=従来どおり）。減らすと音の反復感が消える
-  const wetSend = ctx.createGain();
-  wetSend.gain.value = (mode.wetLevel !== undefined) ? mode.wetLevel : 1;
-  bus.connect(wetSend); wetSend.connect(wet);
-  delayA.delayTime.value = mode.timbre.delay;
+/* ---------- 演奏エンジン（事前レンダリング方式） ----------
+   曲はOfflineAudioContextで丸ごと音声データに描き出し、通常の音声ファイルとして
+   <audio>でループ再生する。スマホの画面オフで確実に鳴り続けるのはこの経路だけ */
 
-  const beat = 60/mode.bpm;
-  const cbeats = mode.chordBeats || 8;
-  const nChords = mode.chords.length;
-  let stepIdx = 0;
-  // バックグラウンドではsetTimeoutが1秒単位に丸められるため、
-  // AudioContextの時計で絶対時刻を管理し、LOOKAHEAD秒先行して「1コードずつ」予約する
-  // （1サイクル一括予約は音数の多いモードで瞬間負荷が突出し、音切れの原因になる。
-  // 　スマホのタイマー精度や処理落ちに耐えられるよう先読みは広めに取る）
-  const LOOKAHEAD = 5;
-  let stepAt = ctx.currentTime + 0.1;
+/* 自動再生制限対策の無音WAV。タップ操作の効力があるうちに<audio>を一度
+   再生開始しておくと、レンダリング完了後のsrc差し替え→play()が許可される */
+let silentURLCache=null;
+function silentURL(){
+  if(silentURLCache) return silentURLCache;
+  const rate=8000, n=Math.floor(rate*0.3);
+  const buf=new ArrayBuffer(44+n), v=new DataView(buf);
+  const w=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)); };
+  w(0,"RIFF"); v.setUint32(4,36+n,true); w(8,"WAVEfmt ");
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate,true);
+  v.setUint16(32,1,true); v.setUint16(34,8,true);
+  w(36,"data"); v.setUint32(40,n,true);
+  for(let i=0;i<n;i++) v.setUint8(44+i,128); // 8bitの無音は128
+  silentURLCache = URL.createObjectURL(new Blob([buf],{type:"audio/wav"}));
+  return silentURLCache;
+}
 
-  function nextStep(){
-    if(!playing) return;
-    if(stepAt < ctx.currentTime + 0.1){
-      // タイマーが大きく遅れてサイクル途中に取り残された場合は、
-      // 予約済みの旋律と伴奏がズレたまま続けず、サイクル頭から仕切り直す
-      const late = (ctx.currentTime + 0.1) - stepAt;
-      if(late > 1.5 && stepIdx % nChords !== 0){
-        startMusic(mode);
-        return;
-      }
-      stepAt = ctx.currentTime + 0.1;
-    }
+/* 1回のレンダリングに含めるサイクル数。旋律・転調・打楽器のパターンが
+   ちょうど一巡し、かつ60秒以上になるようにする（ループの継ぎ目を数分に1回に） */
+function renderCycles(mode){
+  const gcd=(a,b)=>b?gcd(b,a%b):a, lcm=(a,b)=>a*b/gcd(a,b);
+  let c = mode.melodies.length;
+  if(mode.melodies2) c = lcm(c, mode.melodies2.length);
+  if(mode.cycleTranspose) c = lcm(c, mode.cycleTranspose.length);
+  // 打楽器パターンがサイクル番号で変化するモードは、その周期も一巡させる
+  const pluckPeriod = {eisa:2, fanfare:5}[mode.timbre.pluck] || 1;
+  c = lcm(c, pluckPeriod);
+  const cycSec = (mode.chordBeats||8)*(60/mode.bpm)*mode.chords.length;
+  let total = c;
+  while(total*cycSec < 60 && (total+c)*cycSec <= 300) total += c;
+  return total;
+}
+
+/* 全サイクルの旋律・伴奏を現在のctx（オフライン）上に一括で予約する。
+   内容は旧ライブ演奏エンジンのnextStepと同じ（音符エフェクトとタイマーを除く） */
+function scheduleCycles(mode, cycles, t0){
+  const beat=60/mode.bpm, cbeats=mode.chordBeats||8, nChords=mode.chords.length;
+  let stepAt = t0;
+  for(let stepIdx=0; stepIdx<cycles*nChords; stepIdx++){
     const c = stepIdx % nChords;
     const cycNo = Math.floor(stepIdx/nChords);
     // サイクル単位の転調（ラストサビでキーが上がる演出用）。伴奏・旋律ともに適用
@@ -1612,12 +1504,8 @@ function startMusic(mode){
       const part = mode.melodies[cycNo % mode.melodies.length];
       let t = stepAt + 0.02;
       part.forEach(([m,b,acc])=>{
-        if(m>0){
-          // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
-          leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1));
-          // 音数の多いモードでは音符エフェクトを間引く
-          if(b>=0.5 || Math.random()<0.25) spawnNoteFx(t-ctx.currentTime);
-        }
+        // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
+        if(m>0) leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1));
         t += b*beat;
       });
       // 第2声部（トランペット）：melodies2があれば掛け合いとして並走させる
@@ -1632,19 +1520,115 @@ function startMusic(mode){
     }
     const chord = mode.chords[c].map(m=>m+mode.register+trans);
     playPad(chord, stepAt, cbeats*beat+2);
-    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, Math.floor(stepIdx/nChords));
-    stepIdx++;
+    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, cycNo);
     stepAt += cbeats*beat;
-    chordTimer = setTimeout(nextStep, Math.max(0, stepAt - ctx.currentTime - LOOKAHEAD)*1000);
   }
+  return stepAt;
+}
 
-  nextStep();
+/* AudioBufferを16bit PCMのWAVバイト列へ変換 */
+function encodeWav(buf){
+  const ch=buf.numberOfChannels, n=buf.length, sr=buf.sampleRate;
+  const bytes = 44 + n*ch*2;
+  const ab = new ArrayBuffer(bytes), v = new DataView(ab);
+  const wstr=(o,s)=>{ for(let i=0;i<s.length;i++) v.setUint8(o+i,s.charCodeAt(i)); };
+  wstr(0,"RIFF"); v.setUint32(4,bytes-8,true); wstr(8,"WAVE");
+  wstr(12,"fmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,ch,true);
+  v.setUint32(24,sr,true); v.setUint32(28,sr*ch*2,true); v.setUint16(32,ch*2,true); v.setUint16(34,16,true);
+  wstr(36,"data"); v.setUint32(40,n*ch*2,true);
+  const chans=[]; for(let i=0;i<ch;i++) chans.push(buf.getChannelData(i));
+  let o=44;
+  for(let i=0;i<n;i++) for(let j=0;j<ch;j++){
+    const s = Math.max(-1, Math.min(1, chans[j][i]));
+    v.setInt16(o, s<0 ? s*0x8000 : s*0x7fff, true); o+=2;
+  }
+  return ab;
+}
+
+/* モードの曲をオフラインでレンダリングし、再生用のBlob URLを返す */
+async function renderModeToURL(mode){
+  const cycles = renderCycles(mode);
+  const beat=60/mode.bpm, cbeats=mode.chordBeats||8;
+  const dur = cbeats*beat*mode.chords.length*cycles + 3;  // +3秒はエコーの余韻
+  const sr = ctx.sampleRate;
+  const off = new OfflineAudioContext(1, Math.ceil(dur*sr), sr);
+  // 既存の演奏関数群をそのまま使うため、グローバルの音声ノード類を
+  // オフライン用に差し替えて一括予約し、すぐ元へ戻す。
+  // この差し替え中にawaitを挟まないこと（効果音が誤ってオフライン側へ刺さる）
+  const R = {ctx, master, softClip, wet, delayA, bus};
+  try{
+    ctx = off;
+    master = off.createGain(); master.gain.value = 0.7;
+    softClip = off.createWaveShaper();
+    softClip.curve = R.softClip.curve; softClip.oversample = "2x";
+    master.connect(softClip); softClip.connect(off.destination);
+    buildWetGraph();
+    // 音数の多いモードはbusGainで全体を調整（音割れ防止／音量底上げ）
+    bus = off.createGain(); bus.gain.value = mode.busGain || 1;
+    bus.connect(master);
+    // エコーへ送る量はモードごとに調整可能（1=従来どおり）
+    const wetSend = off.createGain();
+    wetSend.gain.value = (mode.wetLevel !== undefined) ? mode.wetLevel : 1;
+    bus.connect(wetSend); wetSend.connect(wet);
+    delayA.delayTime.value = mode.timbre.delay;
+    scheduleCycles(mode, cycles, 0.05);
+  }finally{
+    ctx=R.ctx; master=R.master; softClip=R.softClip; wet=R.wet; delayA=R.delayA; bus=R.bus;
+  }
+  const t0 = performance.now();
+  const rendered = await off.startRendering();
+  dlog("render "+mode.label+" "+dur.toFixed(0)+"秒の曲を"+((performance.now()-t0)/1000).toFixed(1)+"秒で生成");
+  return URL.createObjectURL(new Blob([encodeWav(rendered)], {type:"audio/wav"}));
+}
+
+async function startMusic(mode){
+  initAudio();
+  dlog("startMusic "+mode.label);
+  if(ctx.state==="suspended") ctx.resume();
+  playing = true;
+  updateBgmBtn();
+  // タップの効力が残っているうちに<audio>の再生を開始しておく（自動再生制限対策）
+  if(!audioEl.src){
+    elBusy = true;
+    audioEl.src = silentURL(); audioEl.loop = true;
+    audioEl.play().catch(()=>{});
+    setTimeout(()=>{ elBusy = false; }, 500);
+  }
+  const token = ++renderToken;
+  try{
+    if(musicURLMode !== mode || !musicURL){
+      showToast("♪ 調べに念を込めています…");
+      const url = await renderModeToURL(mode);
+      if(token !== renderToken){ URL.revokeObjectURL(url); return; } // 別の曲へ切り替え済み
+      if(musicURL) URL.revokeObjectURL(musicURL);
+      musicURL = url; musicURLMode = mode;
+    }
+    if(!playing || token !== renderToken) return;  // レンダリング中に停止された
+    // src差し替え中に発生するpauseイベントは正常動作なので無視させる
+    elBusy = true;
+    if(audioEl.src !== musicURL){ audioEl.src = musicURL; }
+    audioEl.loop = true;
+    audioEl.volume = document.getElementById("vol").value/100;
+    audioEl.play().then(()=>dlog("<audio>.play OK")).catch(e=>dlog("<audio>.play 失敗 "+e.name));
+    setTimeout(()=>{ elBusy = false; }, 500);
+    updateMediaSession();
+  }catch(e){
+    dlog("レンダリング失敗 "+(e && e.message));
+    showToast("うまく調べを紡げませんでした…もう一度お試しください");
+    playing = false;
+    updateBgmBtn();
+  }
 }
 function stopMusic(){
   playing = false;
-  clearTimeout(phraseTimer); clearTimeout(chordTimer);
-  killBus();
+  if(audioEl) audioEl.pause();
 }
+
+// 音符エフェクト：事前レンダリング方式では個々の音と同期しないため、
+// 演奏中の雰囲気づくりとして数秒おきにふわりと漂わせる
+setInterval(()=>{
+  if(playing && !document.hidden && Math.random()<0.85) spawnNoteFx(Math.random()*1.5);
+}, 3500);
 
 /* ---------- 効果音 ---------- */
 function purr(t){
@@ -2624,7 +2608,9 @@ document.getElementById("resumeBtn").addEventListener("click", ()=>{
   startScreen.classList.add("hide");
 });
 document.getElementById("vol").addEventListener("input", e=>{
-  if(master) master.gain.value = e.target.value/100;
+  const v = e.target.value/100;
+  if(audioEl) audioEl.volume = v;    // 曲
+  if(master) master.gain.value = v;  // 効果音
 });
 
 /* ---------- おやすみタイマー ---------- */
@@ -2639,10 +2625,12 @@ function fmtTime(s){
   return `${m}:${String(ss).padStart(2,"0")}`;
 }
 function restoreVolume(){
-  if(!master) return;
   const v = document.getElementById("vol").value/100;
-  master.gain.cancelScheduledValues(ctx.currentTime);
-  master.gain.setValueAtTime(v, ctx.currentTime);
+  if(audioEl) audioEl.volume = v;
+  if(master && ctx){
+    master.gain.cancelScheduledValues(ctx.currentTime);
+    master.gain.setValueAtTime(v, ctx.currentTime);
+  }
 }
 function clearTimer(restoreVol){
   timerEnd=null; fadeStarted=false; timerIdx=0;
@@ -2669,12 +2657,12 @@ function tickTimer(){
   if(!timerEnd) return;
   const rem = Math.max(0, Math.round((timerEnd-Date.now())/1000));
   timerBtn.textContent = "🌙 " + fmtTime(rem);
-  if(rem<=FADE_SEC && !fadeStarted && master){
+  if(rem<=FADE_SEC){
+    // 曲（<audio>）は1秒刻みの音量ステップで静かにフェードアウト。効果音側も合わせて絞る
     fadeStarted = true;
-    const now = ctx.currentTime;
-    master.gain.cancelScheduledValues(now);
-    master.gain.setValueAtTime(master.gain.value, now);
-    master.gain.linearRampToValueAtTime(0.0001, now+rem);  // 残り時間かけて静かに
+    const v = (document.getElementById("vol").value/100) * Math.max(0, rem/FADE_SEC);
+    if(audioEl) audioEl.volume = v;
+    if(master && ctx) master.gain.setValueAtTime(Math.max(v, 0.0001), ctx.currentTime);
   }
   if(rem<=0) sleepEnd();
 }
