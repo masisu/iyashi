@@ -313,19 +313,32 @@
   h1{font-size:clamp(28px,6vw,44px);letter-spacing:.14em;font-weight:600;
     text-shadow:0 0 24px rgba(180,160,255,.5);}
   .sub{font-size:14px;opacity:.85;line-height:1.9;}
-  .modes{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;}
+  /* 全ボタンを同じ幅に揃えるグリッド（画面幅に応じて2〜3列） */
+  .modes{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:14px;width:100%;max-width:560px;
+  }
   .mode-btn{
     font-family:inherit;font-size:15px;color:var(--text);
-    padding:16px 22px;border-radius:18px;cursor:pointer;
+    padding:16px 10px;border-radius:18px;cursor:pointer;
     border:1px solid rgba(255,255,255,.35);
     background:rgba(255,255,255,.08);
     transition:transform .2s ease,background .2s ease,box-shadow .2s ease;
-    min-width:150px;line-height:1.7;
+    line-height:1.7;
   }
   .mode-btn:hover{transform:translateY(-3px);background:rgba(255,255,255,.16);
     box-shadow:0 8px 24px rgba(0,0,0,.3);}
   .mode-btn .emoji{font-size:26px;display:block;margin-bottom:4px;}
   .fine{font-size:11px;opacity:.6;margin-top:6px;line-height:1.8;}
+  /* 再生中に気分選択を開いたときだけ表示される「そのまま戻る」ボタン */
+  #resumeBtn{
+    display:none;font-family:inherit;font-size:13px;color:var(--text);
+    background:rgba(255,255,255,.08);border:1px solid rgba(255,217,138,.5);
+    border-radius:99px;padding:9px 20px;cursor:pointer;
+    transition:background .2s ease;
+  }
+  #resumeBtn:hover{background:rgba(255,255,255,.16);}
+  body.playing #resumeBtn{display:inline-block;}
 
   /* ========== コントロール ========== */
   #controls{
@@ -444,7 +457,17 @@
     <button class="mode-btn" data-mode="sad">
       <span class="emoji">&#x1F622;</span>嫌なことがあった<br><small>&#x1FA88; 寄り添う調べ</small>
     </button>
+    <button class="mode-btn" data-mode="sleep">
+      <span class="emoji">&#x1F634;</span>眠りたい<br><small>&#x1FA88; 眠りに誘う調べ</small>
+    </button>
+    <button class="mode-btn" data-mode="focus">
+      <span class="emoji">&#x1F3AF;</span>集中したい<br><small>&#x1FA88; 集中力を高める調べ</small>
+    </button>
+    <button class="mode-btn" data-mode="relax">
+      <span class="emoji">&#x1F9D8;</span>ゆったりしたい<br><small>&#x1F390; リラックスする調べ</small>
+    </button>
   </div>
+  <button id="resumeBtn">&#x266A; いまの調べを聴きつづける</button>
   <p class="fine">
     ※ 演奏には念が込められています（効果には個人差があります）<br>
     猫ちゃん・ワンちゃん・お月さまは触れます。<br>
@@ -465,13 +488,13 @@
    [MIDIノート, 拍数] の並びで、0 は休符。合計拍数は chords.length×chordBeats 以内。 */
 const MODES = {
   irritated: {
-    label: "心を鎮めるフルート",
+    label: "心を鎮める調べ",
     sky: ["#0f2233","#1e4053","#3a6b74"], ground:"#0c1a24",
     chords: [[50,57,62,64],[48,55,60,64],[53,60,64,67],[50,57,62,65]],
-    bpm: 40, register: -2, chordBeats: 4,
-    // 尺八風の深い息づかい。水滴の音が落ちる。「間」を活かした民謡風の旋律
+    bpm: 30, register: -2, chordBeats: 4,
+    // 尺八風の深い息づかい。「間」を活かした民謡風の旋律
     timbre:{ lead:"flute", breath:0.55, vib:0.004, vibRate:3.4, osc2:0.05,
-             attack:0.18, bright:1700, porta:0.955, delay:0.56, pluck:"drop" },
+             attack:0.18, bright:1700, porta:0.955, delay:0.56 },
     melodies: [
       [[74,2.5],[0,0.5],[77,1],[79,4],
        [81,1.5],[79,0.5],[77,1],[74,1],
@@ -483,7 +506,7 @@ const MODES = {
     ]
   },
   tired: {
-    label: "あたたかいフルート",
+    label: "あたたかい調べ",
     sky: ["#2b1f3f","#5a3a5e","#a05a6e"], ground:"#221430",
     chords: [[48,55,60,64],[45,52,57,64],[53,57,60,65],[43,55,59,62]],
     bpm: 48, register: 0, chordBeats: 4,
@@ -502,7 +525,7 @@ const MODES = {
     ]
   },
   sad: {
-    label: "寄り添うフルート",
+    label: "寄り添う調べ",
     sky: ["#1b2340","#3a3a6e","#6e5a8e"], ground:"#141a30",
     // バッハ「G線上のアリア」風：下降するベースライン（ド→シ→ラ→ソ→ファ→ミ→レ→ソ）
     chords: [[48,55,60,64],[47,55,62,67],[45,52,60,64],[43,52,57,64],
@@ -528,6 +551,51 @@ const MODES = {
        [74,1],[71,0.5],[69,0.5],
        [71,0.5],[74,1],[0,0.5]]
     ]
+  },
+  sleep: {
+    label: "眠りに誘う調べ",
+    sky: ["#070a18","#10142c","#1c2140"], ground:"#05070f",
+    // ほぼ静止したドローン。1音違いの2和音が24秒ごとに入れ替わるだけ
+    chords: [[36,48,55,60],[36,48,55,62]],
+    bpm: 40, register: -2, chordBeats: 16, padGain: 0.12,
+    // 棒読みフルート：ビブラートもしゃくりもなく、こもった同じ音を同じ間隔で繰り返す。
+    // 音の後半は6秒かけて徐々に消えていく（半分近くがデクレッシェンド）
+    timbre:{ lead:"flute", breath:0.12, vib:0.0008, vibRate:4.0, osc2:0.03,
+             attack:0.3, bright:1200, porta:1.0, delay:0.5, release:6 },
+    melodies: [
+      [[57,8],[0,8],[57,8],[0,8]],
+      [[57,8],[0,8],[55,8],[0,8]]
+    ]
+  },
+  focus: {
+    label: "集中力を高める調べ",
+    sky: ["#0e2430","#173f46","#2a5f57"], ground:"#0a1a20",
+    chords: [[45,52,60,64],[41,48,57,65],[48,55,60,64],[43,50,59,62]],
+    bpm: 132, register: 0, chordBeats: 8,
+    // アンダーワールド風：メロディーなし。「タタタンタン」の打ち込みドラムと
+    // サブベース・裏拍ハット・16分アルペジオだけで構成
+    timbre:{ lead:"stab", breath:0.1, vib:0.006, vibRate:5.2, osc2:0.25,
+             attack:0.06, bright:3200, porta:0.995, delay:0.34, pluck:"trance" },
+    melodies: [[[0,32]]]
+  },
+  relax: {
+    label: "リラックスする調べ",
+    sky: ["#201826","#38263a","#5c3e52"], ground:"#160f1a",
+    // 岩盤浴・瞑想風：低いドローンの上に、おりんの余韻・風の満ち引き・水滴だけが漂う
+    // コードは開いた響き（sus2/5度中心）で、約22秒ごとにゆっくり移ろう
+    chords: [[36,48,55,62],[41,48,53,60],[36,48,55,64],[43,50,55,62]],
+    bpm: 32, register: 0, chordBeats: 12, padGain: 0.14,
+    timbre:{ lead:"bowl", delay:0.6, bright:1600, pluck:"spa" },
+    melodies: [
+      [[60,10],[0,2],
+       [65,10],[0,2],
+       [64,10],[0,2],
+       [62,8],[0,4]],
+      [[55,10],[0,2],
+       [60,10],[0,2],
+       [55,10],[0,2],
+       [62,6],[59,4],[0,2]]
+    ]
   }
 };
 let currentMode = null;
@@ -535,7 +603,7 @@ let currentMode = null;
 /* ---------- オーディオ基盤 ---------- */
 let ctx=null, master=null, wet=null, delayA=null, playing=false;
 let phraseTimer=null, chordTimer=null;
-let noiseBuf=null;
+let noiseBuf=null, windBuf=null;
 let bus=null; // 演奏用バス。気分変更時にバスごとフェードアウトして音を止める
 let msDest=null, audioEl=null, directOut=false; // バックグラウンド再生用の<audio>出力
 let softClip=null; // 音割れ防止のソフトクリッパー
@@ -588,6 +656,17 @@ function initAudio(){
   // ループ境界の不連続で周期的なプチ音が鳴らないよう、端を短くフェード
   const F=256;
   for(let i=0;i<F;i++){ d[i]*=i/F; d[d.length-1-i]*=i/F; }
+
+  // 風専用の長いノイズ素材。端フェードだと風では音切れが「ぷつぷつ」と聞こえるため、
+  // 末尾0.2秒を先頭と等パワーでクロスフェードして継ぎ目のないループにする
+  windBuf = ctx.createBuffer(1, ctx.sampleRate*4, ctx.sampleRate);
+  const w = windBuf.getChannelData(0);
+  for(let i=0;i<w.length;i++) w[i]=(Math.random()*2-1)*0.5;
+  const X = Math.floor(ctx.sampleRate*0.2);
+  for(let i=0;i<X;i++){
+    const a = i/X;
+    w[w.length-X+i] = w[w.length-X+i]*Math.cos(a*Math.PI/2) + w[i]*Math.sin(a*Math.PI/2);
+  }
 }
 
 /* 演奏音の出口。バスがあればバスへ、なければ直接マスターへ */
@@ -696,7 +775,9 @@ function fluteNote(midi, when, dur, vel){
   lfoG.gain.linearRampToValueAtTime(f*tb.vib, t+dur*0.55);
   lfo.connect(lfoG); lfoG.connect(osc.frequency); lfoG.connect(osc2.frequency);
 
-  const noise = ctx.createBufferSource(); noise.buffer=noiseBuf; noise.loop=true;
+  // 息のノイズは継ぎ目なしループのwindBufを使う（noiseBufは端フェードがあり、
+  // 長い音でループの谷間が「ぷつぷつ」と聞こえてしまうため）
+  const noise = ctx.createBufferSource(); noise.buffer=windBuf; noise.loop=true;
   const nFil = ctx.createBiquadFilter(); nFil.type="bandpass";
   nFil.frequency.value=f*2; nFil.Q.value=1.2;
   const nG = ctx.createGain();
@@ -708,7 +789,9 @@ function fluteNote(midi, when, dur, vel){
   const env = ctx.createGain();
   env.gain.setValueAtTime(0.0001, t);
   env.gain.exponentialRampToValueAtTime(vel, t+tb.attack);
-  env.gain.setValueAtTime(vel, t+Math.max(tb.attack+0.02, dur-0.35));
+  // 音の終わりはreleaseの長さをかけてデクレッシェンド（指定がなければ従来どおり短め）
+  const rel = tb.release || 0.35;
+  env.gain.setValueAtTime(vel, t+Math.max(tb.attack+0.02, dur-rel));
   env.gain.exponentialRampToValueAtTime(0.0001, t+dur+0.4);
 
   const tone = ctx.createBiquadFilter(); tone.type="lowpass"; tone.frequency.value=tb.bright;
@@ -722,9 +805,67 @@ function fluteNote(midi, when, dur, vel){
   osc.stop(stop); osc2.stop(stop); lfo.stop(stop); noise.stop(stop);
 }
 
-/* ---------- リード楽器（全モード フルート。モードごとに息づかいが変わる） ---------- */
+/* ---------- シンセスタブ（集中モード用。デチューンしたノコギリ波＋サブベース） ---------- */
+function stabNote(midi, when, dur, vel){
+  const f = midi2f(midi), t = when;
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0.0001, t);
+  out.gain.exponentialRampToValueAtTime(vel*1.1, t+0.012);
+  out.gain.setValueAtTime(vel*1.1, t+Math.max(0.03, dur*0.55));
+  out.gain.exponentialRampToValueAtTime(0.0001, t+dur+0.1);
+  // フィルターを閉じていく「ミョン」というスタブ特有のアタック感
+  const fil = ctx.createBiquadFilter(); fil.type="lowpass"; fil.Q.value=2;
+  fil.frequency.setValueAtTime(2200, t);
+  fil.frequency.exponentialRampToValueAtTime(450, t+Math.max(0.12, dur));
+  [[1,-8,"sawtooth",0.45],[1,8,"sawtooth",0.45],[0.5,0,"sine",0.75]].forEach(([r,det,type,g0])=>{
+    const o=ctx.createOscillator(); o.type=type;
+    o.frequency.value=f*r; o.detune.value=det;
+    const g=ctx.createGain(); g.gain.value=g0;
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t+dur+0.15);
+  });
+  out.connect(fil); toBus(fil);
+}
+
+/* ---------- おりん（リラックスモード用。非整数次倍音の長い余韻とうなり） ---------- */
+function bowlNote(midi, when, dur, vel){
+  const f = midi2f(midi), t = when;
+  const ring = Math.min(Math.max(dur*1.2, 8), 16);
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0.0001, t);
+  out.gain.linearRampToValueAtTime(vel*0.9, t+0.06);
+  out.gain.exponentialRampToValueAtTime(0.0001, t+ring);
+  toBus(out);
+  // わずかにずらした対の基音がゆっくりうなり、非整数次倍音が金属の質感を作る
+  [[1,1,0],[1,0.5,1.8],[2.71,0.35,0],[5.18,0.12,0]].forEach(([r,g0,det])=>{
+    const o=ctx.createOscillator(); o.type="sine";
+    o.frequency.value=f*r; o.detune.value=det;
+    const g=ctx.createGain(); g.gain.value=g0;
+    o.connect(g); g.connect(out);
+    o.start(t); o.stop(t+ring+0.1);
+  });
+}
+
+/* ---------- 風の満ち引き（リラックスモード用の環境音） ---------- */
+function windSwell(t, dur){
+  const src=ctx.createBufferSource(); src.buffer=windBuf; src.loop=true;
+  const fil=ctx.createBiquadFilter(); fil.type="bandpass"; fil.Q.value=0.5;
+  fil.frequency.setValueAtTime(280+Math.random()*300, t);
+  fil.frequency.linearRampToValueAtTime(480+Math.random()*400, t+dur);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(0.025,t+dur*0.4);
+  g.gain.linearRampToValueAtTime(0.0001,t+dur);
+  src.connect(fil); fil.connect(g); toBus(g);
+  src.start(t); src.stop(t+dur+0.1);
+}
+
+/* ---------- リード楽器ディスパッチ（フルート／シンセスタブ／おりん） ---------- */
 function leadNote(midi, when, dur, vel){
-  fluteNote(midi, when, dur, vel);
+  const lead = (currentMode && currentMode.timbre.lead) || "flute";
+  if(lead==="stab") stabNote(midi, when, dur, vel);
+  else if(lead==="bowl") bowlNote(midi, when, dur, vel);
+  else fluteNote(midi, when, dur, vel);
 }
 
 /* ---------- サブ楽器（モードごとに違う音が鳴る） ---------- */
@@ -751,17 +892,6 @@ function harpPluck(m,t,vel=0.06){
   o.connect(g); toBus(g);
   o.start(t); o.stop(t+1.6);
 }
-function waterDrop(t){
-  const o=ctx.createOscillator(); o.type="sine";
-  o.frequency.setValueAtTime(1400+Math.random()*700,t);
-  o.frequency.exponentialRampToValueAtTime(300,t+0.18);
-  const g=ctx.createGain();
-  g.gain.setValueAtTime(0.0001,t);
-  g.gain.exponentialRampToValueAtTime(0.07,t+0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001,t+0.4);
-  o.connect(g); toBus(g);
-  o.start(t); o.stop(t+0.45);
-}
 function shaker(t){
   const src=ctx.createBufferSource(); src.buffer=noiseBuf;
   const hp=ctx.createBiquadFilter(); hp.type="highpass"; hp.frequency.value=6000;
@@ -771,12 +901,38 @@ function shaker(t){
   src.connect(hp); hp.connect(g); toBus(g);
   src.start(t); src.stop(t+0.08);
 }
+/* ---- トランス用（集中モード）：柔らかいキック・裏拍ベース・アルペジオ ---- */
+function softKick(t, v=0.16){
+  const o=ctx.createOscillator(); o.type="sine";
+  o.frequency.setValueAtTime(100,t);
+  o.frequency.exponentialRampToValueAtTime(36,t+0.1);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(v,t+0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.28);
+  o.connect(g); toBus(g);
+  o.start(t); o.stop(t+0.3);
+}
+function bassPluck(m,t,dur){
+  const f=midi2f(m);
+  const o=ctx.createOscillator(); o.type="triangle"; o.frequency.value=f;
+  const o2=ctx.createOscillator(); o2.type="square"; o2.frequency.value=f;
+  const g2=ctx.createGain(); g2.gain.value=0.25;
+  const sub=ctx.createOscillator(); sub.type="sine"; sub.frequency.value=f*0.5; // 1オクターブ下のサブベース
+  const gs=ctx.createGain(); gs.gain.value=0.8;
+  const fil=ctx.createBiquadFilter(); fil.type="lowpass"; fil.frequency.value=500;
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.12,t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(fil); o2.connect(g2); g2.connect(fil); sub.connect(gs); gs.connect(fil);
+  fil.connect(g); toBus(g);
+  o.start(t); o2.start(t); sub.start(t);
+  o.stop(t+dur+0.05); o2.stop(t+dur+0.05); sub.stop(t+dur+0.05);
+}
 function schedulePlucks(mode, chord, when, dur, beat){
   const p = mode.timbre.pluck;
-  if(p==="drop"){
-    const n=2+Math.floor(Math.random()*2);
-    for(let i=0;i<n;i++) waterDrop(when + 0.5 + Math.random()*(dur-1));
-  }else if(p==="kalimba"){
+  if(p==="kalimba"){
     chord.forEach((m,i)=> kalimba(m+24, when + 0.2 + i*beat*0.5, 0.07));
     [...chord].reverse().forEach((m,i)=> kalimba(m+24, when + dur*0.55 + i*beat*0.5, 0.06));
   }else if(p==="harp"){
@@ -786,6 +942,25 @@ function schedulePlucks(mode, chord, when, dur, beat){
     // アリア風：一歩ずつ下っていくベースライン
     harpPluck(chord[0]+12, when+0.03, 0.10);
     if(dur >= beat*2) harpPluck(chord[0]+12, when+dur*0.5, 0.06);
+  }else if(p==="spa"){
+    // 岩盤浴・瞑想風：風のようなノイズの満ち引きだけが漂う
+    windSwell(when + Math.random()*dur*0.25, dur*0.7);
+  }else if(p==="trance"){
+    // 打ち込みドラム：「タタタンタン」（16分・16分・付点8分・付点8分）を2拍周期で刻む
+    const nBeats = Math.max(1, Math.round(dur/beat));
+    for(let b=0;b<nBeats;b+=2){
+      const t = when + b*beat;
+      softKick(t, 0.10);              // タ
+      softKick(t + beat*0.25, 0.10);  // タ
+      softKick(t + beat*0.5, 0.17);   // タン（アクセント）
+      softKick(t + beat*1.25, 0.17);  // タン
+      // サブベースはタン・タンに重ねて底を支える
+      bassPluck(chord[0], t + beat*0.5, beat*0.7);
+      bassPluck(chord[0], t + beat*1.25, beat*0.7);
+    }
+    for(let b=0;b<nBeats;b++){
+      shaker(when + b*beat + beat*0.5); // 裏拍のハット
+    }
   }
 }
 
@@ -793,10 +968,11 @@ function schedulePlucks(mode, chord, when, dur, beat){
 function playPad(chordMidis, when, dur){
   // コードが短いモードでも包絡線が破綻しないよう、立ち上がり／余韻を尺に合わせる
   const atk = Math.min(3, dur*0.35), rel = Math.min(3, dur*0.4);
+  const lvl = (currentMode && currentMode.padGain) || 0.09; // ドローン主体のモードはパッドを厚めに
   const env = ctx.createGain();
   env.gain.setValueAtTime(0.0001, when);
-  env.gain.linearRampToValueAtTime(0.09, when+atk);
-  env.gain.setValueAtTime(0.09, when+dur-rel);
+  env.gain.linearRampToValueAtTime(lvl, when+atk);
+  env.gain.setValueAtTime(lvl, when+dur-rel);
   env.gain.linearRampToValueAtTime(0.0001, when+dur);
   const fil = ctx.createBiquadFilter(); fil.type="lowpass";
   fil.frequency.value = currentMode ? (currentMode.timbre.bright*0.35) : 900;
@@ -828,39 +1004,40 @@ function startMusic(mode){
 
   const beat = 60/mode.bpm;
   const cbeats = mode.chordBeats || 8;
-  const cycleBeats = mode.chords.length * cbeats;
-  let cycleIdx = 0;
+  const nChords = mode.chords.length;
+  let stepIdx = 0;
   // バックグラウンドではsetTimeoutが1秒単位に丸められるため、
-  // AudioContextの時計で絶対時刻を管理し、1サイクル分まとめて先行予約する
+  // AudioContextの時計で絶対時刻を管理し、LOOKAHEAD秒先行して「1コードずつ」予約する
+  // （1サイクル一括予約は音数の多いモードで瞬間負荷が突出し、音切れの原因になる）
   const LOOKAHEAD = 3;
-  let cycleAt = ctx.currentTime + 0.1;
+  let stepAt = ctx.currentTime + 0.1;
 
-  function nextCycle(){
+  function nextStep(){
     if(!playing) return;
-    if(cycleAt < ctx.currentTime + 0.1) cycleAt = ctx.currentTime + 0.1;
-    // 伴奏（パッド＋サブ楽器）
-    for(let c=0;c<mode.chords.length;c++){
-      const chord = mode.chords[c].map(m=>m+mode.register);
-      const when = cycleAt + c*cbeats*beat;
-      playPad(chord, when, cbeats*beat+2);
-      schedulePlucks(mode, chord, when, cbeats*beat, beat);
+    if(stepAt < ctx.currentTime + 0.1) stepAt = ctx.currentTime + 0.1;
+    const c = stepIdx % nChords;
+    // 旋律はコードをまたいで続くため、サイクル先頭でまとめて予約
+    if(c === 0){
+      const part = mode.melodies[Math.floor(stepIdx/nChords) % mode.melodies.length];
+      let t = stepAt + 0.02;
+      part.forEach(([m,b])=>{
+        if(m>0){
+          leadNote(m+mode.register, t, b*beat*1.04, 0.15+Math.random()*0.05);
+          // 音数の多いモードでは音符エフェクトを間引く
+          if(b>=0.5 || Math.random()<0.25) spawnNoteFx(t-ctx.currentTime);
+        }
+        t += b*beat;
+      });
     }
-    // 旋律（2パターンをサイクルごとに交互演奏）
-    const part = mode.melodies[cycleIdx % mode.melodies.length];
-    let t = cycleAt + 0.02;
-    part.forEach(([m,b])=>{
-      if(m>0){
-        leadNote(m+mode.register, t, b*beat*1.04, 0.15+Math.random()*0.05);
-        spawnNoteFx(t-ctx.currentTime);
-      }
-      t += b*beat;
-    });
-    cycleIdx++;
-    cycleAt += cycleBeats*beat;
-    chordTimer = setTimeout(nextCycle, Math.max(0, cycleAt - ctx.currentTime - LOOKAHEAD)*1000);
+    const chord = mode.chords[c].map(m=>m+mode.register);
+    playPad(chord, stepAt, cbeats*beat+2);
+    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat);
+    stepIdx++;
+    stepAt += cbeats*beat;
+    chordTimer = setTimeout(nextStep, Math.max(0, stepAt - ctx.currentTime - LOOKAHEAD)*1000);
   }
 
-  nextCycle();
+  nextStep();
 }
 function stopMusic(){
   playing = false;
@@ -1831,14 +2008,12 @@ document.querySelectorAll(".mode-btn").forEach(btn=>{
   });
 });
 document.getElementById("backBtn").addEventListener("click", ()=>{
-  stopMusic();
-  mediaStop();
-  clearTimer(true);
+  // 音楽は止めずに気分選択画面を開く。新しい調べを選ぶとフェードで切り替わる
   hist=[];
-  rabbit.classList.remove("show","pounding","party");
-  moonEl.classList.remove("glow");
-  document.body.classList.remove("playing");
   startScreen.classList.remove("hide");
+});
+document.getElementById("resumeBtn").addEventListener("click", ()=>{
+  startScreen.classList.add("hide");
 });
 document.getElementById("vol").addEventListener("input", e=>{
   if(master) master.gain.value = e.target.value/100;
