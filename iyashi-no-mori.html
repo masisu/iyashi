@@ -730,7 +730,7 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v53";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v54";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -971,7 +971,14 @@ setInterval(()=>{
   if(syncBase === null){ syncBase = {c, a}; return; }
   const drift = (c - syncBase.c) - (a - syncBase.a);
   dlog("drift="+drift.toFixed(3));
-  if(Math.abs(drift) > 0.35) flushAudioEl(); // 溜まったバッファを捨てて繋ぎ直す
+  // 背面中は絶対に繋ぎ直さない。画面オフ直後はブラウザが溜まった遅延を
+  // 「早回し」で一気に消化するためドリフトが急変するが、そこで繋ぎ直すと
+  // 停止→冷間再開→プツプツ→また早回し…のループになる（v53実機ログで確認済み）。
+  // ズレの解消は前面復帰後にまとめて行う
+  if(document.hidden) return;
+  // 前面中の繋ぎ直しはストリームが実質無音で聞こえないため、閾値を低くして
+  // こまめに直す。背面切替時に早回しされる量（＝音程が揺れる量）を最小化できる
+  if(Math.abs(drift) > 0.15) flushAudioEl();
 }, 15000);
 let artworkURL;
 function makeArtwork(){
