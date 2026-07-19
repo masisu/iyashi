@@ -297,9 +297,11 @@
     width:64px;height:64px;border-radius:50%;
     border:2px solid rgba(255,255,255,.65);
     background:radial-gradient(circle,rgba(255,255,255,.14),transparent 70%);
-    animation:breathring 10s ease-in-out infinite;
+    animation:breathring 12s ease-in-out infinite;
   }
-  @keyframes breathring{0%,100%{transform:scale(.7);}40%{transform:scale(1.35);}55%{transform:scale(1.35);}}
+  /* 吸う4秒（0〜33.3%）でふくらみ、吐く8秒（33.3〜100%）でしぼむ。
+     文字の切り替え（syncBreathの位相計算）とセットで変更すること */
+  @keyframes breathring{0%,100%{transform:scale(.7);}33.333%{transform:scale(1.35);}}
   #breathText{font-size:13px;letter-spacing:.2em;opacity:.85;}
 
   /* ========== スタート画面 ========== */
@@ -588,7 +590,8 @@ const MODES = {
     sky: ["#070a18","#10142c","#1c2140"], ground:"#05070f",
     // ほぼ静止したドローン。1音違いの2和音が24秒ごとに入れ替わるだけ
     chords: [[36,48,55,60],[36,48,55,62]],
-    bpm: 40, register: -2, chordBeats: 16, padGain: 0.12,
+    // フルート1音＋ドローンだけで音圧が低いため、busGainで全体を底上げする
+    bpm: 40, register: -2, chordBeats: 16, padGain: 0.12, busGain: 1.5,
     // 棒読みフルート：ビブラートもしゃくりもなく、こもった同じ音を同じ間隔で繰り返す。
     // 音の後半は6秒かけて徐々に消えていく（半分近くがデクレッシェンド）
     timbre:{ lead:"flute", breath:0.12, vib:0.0008, vibRate:4.0, osc2:0.03,
@@ -602,7 +605,7 @@ const MODES = {
     label: "集中力を高める調べ",
     sky: ["#0e2430","#173f46","#2a5f57"], ground:"#0a1a20",
     chords: [[45,52,60,64],[41,48,57,65],[48,55,60,64],[43,50,59,62]],
-    bpm: 132, register: 0, chordBeats: 8, busGain: 1.25,
+    bpm: 132, register: 0, chordBeats: 8, busGain: 1.6,  // 全体の音量底上げ（1.25→1.6）
     // アンダーワールド風：メロディーなし。「タタタンタン」の打ち込みドラムと
     // サブベース・裏拍ハット・16分アルペジオだけで構成
     timbre:{ lead:"stab", breath:0.1, vib:0.006, vibRate:5.2, osc2:0.25,
@@ -745,17 +748,26 @@ function initAudio(){
   }
   softClip.curve=curve; softClip.oversample="2x";
   master.connect(softClip);
-  // 出力はMediaStream経由で<audio>要素へ流す。ブラウザに「メディア再生中」と
-  // 認識させることで、画面オフ・バックグラウンドでも再生が継続される
-  msDest = ctx.createMediaStreamDestination();
-  softClip.connect(msDest);
-  audioEl = document.createElement("audio");
-  audioEl.srcObject = msDest.stream;
-  audioEl.setAttribute("playsinline","");
-  audioEl.style.display = "none";
-  document.body.appendChild(audioEl);
-  // 電話着信などで<audio>側が勝手に止まった場合も、エンジンを追従して止める
-  audioEl.addEventListener("pause", ()=>{ if(playing) mediaPause(); });
+  // 切り分け用の診断モード：URLに ?direct=1 を付けると<audio>経由をやめて
+  // スピーカーへ直接出力する。プツプツ音がMediaStream→<audio>の再生経路
+  // 由来かどうかを実機で確認するためのもの
+  // （このモード中はバックグラウンド再生・ロック画面操作は効かない）
+  if(new URLSearchParams(location.search).get("direct")==="1"){
+    directOut = true;
+    softClip.connect(ctx.destination);
+  }else{
+    // 出力はMediaStream経由で<audio>要素へ流す。ブラウザに「メディア再生中」と
+    // 認識させることで、画面オフ・バックグラウンドでも再生が継続される
+    msDest = ctx.createMediaStreamDestination();
+    softClip.connect(msDest);
+    audioEl = document.createElement("audio");
+    audioEl.srcObject = msDest.stream;
+    audioEl.setAttribute("playsinline","");
+    audioEl.style.display = "none";
+    document.body.appendChild(audioEl);
+    // 電話着信などで<audio>側が勝手に止まった場合も、エンジンを追従して止める
+    audioEl.addEventListener("pause", ()=>{ if(playing) mediaPause(); });
+  }
 
   wet = ctx.createGain(); wet.gain.value = 0.34;
   delayA = ctx.createDelay(2); delayA.delayTime.value = 0.42;
@@ -804,14 +816,35 @@ function killBus(){
 }
 
 /* ---------- バックグラウンド再生・Media Session ---------- */
-function ensureAudioOut(){
+function ensureAudioOut(allowFallback){
   if(!audioEl) return;
   const p = audioEl.play();
   if(p) p.catch(()=>{
-    // <audio>再生が拒否された環境では従来どおり直接出力にフォールバック
-    if(!directOut){ directOut = true; softClip.connect(ctx.destination); }
+    // <audio>再生が拒否された環境では従来どおり直接出力にフォールバック。
+    // ただしユーザー操作起点の呼び出しに限る（起動時ウォームアップの拒否は
+    // 単なる自動再生ブロックであり「非対応」と誤判定してはいけない）
+    if(allowFallback && !directOut){ directOut = true; softClip.connect(ctx.destination); }
   });
 }
+
+/* 再生開始直後の音切れ（プツプツ）対策のウォームアップ。
+   MediaStream→<audio>の再生経路は、動き出した直後は内部バッファがほぼ空で、
+   溜まりきるまでの十数秒はアンダーランによるプツプツ音が出やすい。
+   そこで曲を選ぶ前（起動直後／最初のタップ）から無音のままストリームを流し、
+   演奏が始まる頃にはバッファが満ちた安定状態になるようにする */
+function warmupAudio(){
+  initAudio();
+  if(ctx.state==="suspended"){
+    const p = ctx.resume();
+    if(p) p.then(()=>ensureAudioOut(false)).catch(()=>{});
+  }else{
+    ensureAudioOut(false);
+  }
+}
+// インストール済みPWAや再生実績のあるサイトでは自動再生が許可されるため、まず起動時に試す
+warmupAudio();
+// 自動再生がブロックされる環境では、最初のタップ（曲選択のclickより先に発火）から温める
+document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:true});
 
 /* 長時間再生でのピッチずれ対策：
    <audio>要素のライブストリーム再生は、処理落ちで内部バッファが溜まると
@@ -1414,7 +1447,7 @@ function startMusic(mode){
   if(ctx.state==="suspended") ctx.resume();
   stopMusic();
   playing = true;
-  ensureAudioOut();
+  ensureAudioOut(true);
   updateMediaSession();
   updateBgmBtn();
   // 新しい演奏バスを用意（前の演奏はkillBus済み）
@@ -2455,7 +2488,11 @@ document.querySelectorAll(".mode-btn").forEach(btn=>{
     applySky(currentMode);
     modeLabel.textContent = "♪ "+currentMode.label;
     startMusic(currentMode);
+    // 呼吸ガイドON中にここで初めてガイドが表示される場合、
+    // 輪のアニメーションはこの瞬間に0秒から動き出すため、文字の時計も合わせ直す
+    const wasPlaying = document.body.classList.contains("playing");
     document.body.classList.add("playing");
+    if(!wasPlaying) syncBreath();
     startScreen.classList.add("hide");
   });
 });
@@ -2532,6 +2569,7 @@ function sleepEnd(){
 }
 sleepOverlay.addEventListener("click", ()=>{
   sleepOverlay.classList.remove("show");
+  warmupAudio();   // タイマー終了で止めたストリームを再び温めておく（次の曲選択に備える）
   restoreVolume();
   document.body.classList.remove("playing");
   // 演奏は終わっているのでハイライトも消す
@@ -2557,16 +2595,34 @@ bgmBtn.addEventListener("click", ()=>{
 });
 
 let breathOn = false;
+/* 呼吸ガイドの文字と輪の同期。
+   以前は文字がページ読み込み時からの固定タイマーで回っていたため、
+   ガイドをONにしたタイミング次第で輪のアニメーション（表示された瞬間に
+   0秒から始まる）と最大10秒ズレていた。ONにした瞬間に輪を頭から
+   再スタートさせ、以後は経過時間から位相を計算して文字を合わせる。
+   位相は輪のキーフレーム（12秒周期）に対応：0〜4秒=ふくらむ、4〜12秒=しぼむ */
+const breathRing = document.getElementById("breathRing");
+let breathT0 = 0, breathTick = null;
+function syncBreath(){
+  clearInterval(breathTick); breathTick = null;
+  if(!breathOn) return;
+  // 輪のアニメーションを頭から再スタート（非表示中なら、表示された瞬間が頭になる）
+  breathRing.style.animation = "none";
+  void breathRing.offsetWidth;
+  breathRing.style.animation = "";
+  breathT0 = performance.now();
+  breathText.textContent = "すって …";
+  breathTick = setInterval(()=>{
+    const phase = ((performance.now() - breathT0) / 1000) % 12;
+    breathText.textContent = phase < 4 ? "すって …" : "はいて ……";
+  }, 250);
+}
 breathToggle.addEventListener("click", ()=>{
   breathOn = !breathOn;
   document.body.classList.toggle("breath-on", breathOn);
   breathToggle.textContent = breathOn ? "呼吸ガイド OFF" : "呼吸ガイド ON";
+  syncBreath();
 });
-setInterval(()=>{
-  if(!breathOn) return;
-  breathText.textContent = "すって …";
-  setTimeout(()=>{ if(breathOn) breathText.textContent = "はいて ……"; }, 4000);
-}, 10000);
 breathText.textContent = "すって …";
 
 renderColl();
