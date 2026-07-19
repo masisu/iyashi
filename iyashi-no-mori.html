@@ -17,7 +17,9 @@
     --moon:#f7ecc9; --glow:#ffd98a; --text:#f3ecff;
     --ground:#141a30;
   }
-  *{margin:0;padding:0;box-sizing:border-box;}
+  /* touch-action:manipulation でダブルタップズームを無効化（ピンチズームは残る）。
+     動物を連打で撫でた際、ダブルタップ判定で画面全体がわずかに拡大→復帰する現象の対策 */
+  *{margin:0;padding:0;box-sizing:border-box;touch-action:manipulation;}
   html,body{height:100%;}
   body{
     font-family:"Hiragino Maru Gothic ProN","Yu Gothic UI","BIZ UDGothic",sans-serif;
@@ -81,9 +83,10 @@
   @keyframes bob{0%,100%{translate:0 0;}50%{translate:0 -7px;}}
   .eyes{transform-origin:center;animation:blink 4.6s infinite;}
   @keyframes blink{0%,93%,100%{transform:scaleY(1);}96%{transform:scaleY(.08);}}
-  .tail-cat{transform-origin:8px 60px;animation:wagcat 3.2s ease-in-out infinite;}
+  /* しっぽの回転軸は胴体との付け根に置く（先端側に置くと揺れで根元が胴体から離れる） */
+  .tail-cat{transform-origin:32px 84px;animation:wagcat 3.2s ease-in-out infinite;}
   @keyframes wagcat{0%,100%{transform:rotate(0deg);}50%{transform:rotate(14deg);}}
-  .tail-dog{transform-origin:14px 66px;animation:wagdog 1.1s ease-in-out infinite;}
+  .tail-dog{transform-origin:33px 84px;animation:wagdog 1.1s ease-in-out infinite;}
   @keyframes wagdog{0%,100%{transform:rotate(-16deg);}50%{transform:rotate(18deg);}}
   .aura{
     position:absolute;inset:-18px;border-radius:50%;pointer-events:none;opacity:0;
@@ -384,6 +387,8 @@
   }
   @media (max-width:640px){
     .moon{width:84px;height:84px;right:7%;}
+    /* メニューは左寄せにし、右上の月と重ならないよう月ぶんの幅を空けておく */
+    #controls{left:8px;transform:none;justify-content:flex-start;max-width:calc(100vw - 130px);}
     .animal{transform:scale(.8);}
     .guest{font-size:32px;}
     /* スタート画面を1画面に収める：カードを低く、余白と文字を詰める */
@@ -417,8 +422,9 @@
         <circle cx="60" cy="37" r="1.6" fill="#3a3050"/>
         <circle cx="57" cy="42" r="2.5" fill="#ffb0be" opacity=".7"/>
         <g class="pestle">
+          <!-- ハンマーの頭は柄の下端側に置く。振り下ろし（pound -58°）で頭が餅(45,64)に当たる配置 -->
           <rect x="40" y="28" width="7" height="30" rx="3.5" fill="#c98a4b" transform="rotate(35 58 46)"/>
-          <rect x="33" y="20" width="15" height="13" rx="6" fill="#a9703a" transform="rotate(35 58 46)"/>
+          <rect x="36" y="51" width="15" height="13" rx="6" fill="#a9703a" transform="rotate(35 58 46)"/>
           <ellipse cx="58" cy="47" rx="4.5" ry="3.5" fill="#f2eefc"/>
         </g>
       </svg>
@@ -730,6 +736,8 @@ let msDest=null, audioEl=null, directOut=false; // バックグラウンド再�
 let softClip=null; // 音割れ防止のソフトクリッパー
 let dryOut=null;   // 前面表示中の直接出力ゲート（背面では0に絞り<audio>側と入れ替える）
 let iosLegacy=false; // iOSは<audio>のvolumeをJSから変えられないため常時<audio>経由の従来方式
+let syncBase=null;    // <audio>とWebAudio時計のズレ計測用（ドリフト監視）
+let elFlushing=false; // <audio>繋ぎ直し中に発生するpauseイベントを無視するためのフラグ
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
@@ -768,7 +776,7 @@ function initAudio(){
     audioEl.style.display = "none";
     document.body.appendChild(audioEl);
     audioEl.addEventListener("pause", ()=>{
-      if(!playing) return;
+      if(elFlushing || !playing) return; // 繋ぎ直し中のpauseは正常動作なので無視
       // 前面表示中の音は直接出力が担っている。裏方の<audio>が勝手に止まっても
       // 演奏は止めず、そっと再開だけ試みる（通知バーからの停止操作は背面時に来る）
       if(dryOut && !document.hidden){ ensureAudioOut(false); return; }
@@ -820,6 +828,23 @@ function initAudio(){
   }
 }
 
+/* <audio>のライブストリームを繋ぎ直し、溜まった遅延バッファを捨てて最新位置に合わせる */
+function flushAudioEl(){
+  if(!audioEl || !msDest) return;
+  elFlushing = true;
+  audioEl.srcObject = null;
+  audioEl.srcObject = msDest.stream;
+  syncBase = null;
+  audioEl.play().catch(()=>{
+    // 背面で<audio>を再生し直せなかった場合は直接出力へ戻して無音を避ける
+    if(dryOut && document.hidden){
+      dryOut.gain.cancelScheduledValues(ctx.currentTime);
+      dryOut.gain.setValueAtTime(1, ctx.currentTime);
+    }
+  });
+  setTimeout(()=>{ elFlushing = false; }, 500);
+}
+
 /* 前面＝直接出力／背面＝<audio>経由の出力切り替え。二重に鳴らないよう常に片方だけ有効にする */
 function updateOutputRoute(){
   if(!ctx || !dryOut || !audioEl) return;
@@ -828,7 +853,15 @@ function updateOutputRoute(){
   dryOut.gain.cancelScheduledValues(t);
   dryOut.gain.setValueAtTime(dryOut.gain.value, t);
   dryOut.gain.linearRampToValueAtTime(hidden ? 0.0001 : 1, t + 0.05); // クリック音防止の短いランプ
-  audioEl.volume = hidden ? 1 : 0;
+  if(hidden){
+    // 背面へ切り替わる瞬間、<audio>側に溜まった遅延を捨てて最新位置から鳴らす。
+    // 音量0の裏回し中は再生消費が保証されず遅延が溜まることがあり、そのまま鳴らすと
+    // ブラウザの「追いつき再生（早回し）」で音程が上ずって聞こえるため（背面時の音痴対策）
+    flushAudioEl();
+    audioEl.volume = 1;
+  }else{
+    audioEl.volume = 0;
+  }
 }
 
 /* 演奏音の出口。バスがあればバスへ、なければ直接マスターへ */
@@ -883,21 +916,12 @@ document.addEventListener("pointerdown", ()=>warmupAudio(), {once:true, capture:
    <audio>要素のライブストリーム再生は、処理落ちで内部バッファが溜まると
    「追いつき再生（わずかな早回し）」が起こり、だんだん音程がずれて聞こえる。
    Web Audio側の時計と再生位置のズレを監視し、大きくなったら繋ぎ直してリセットする */
-let syncBase = null;
 setInterval(()=>{
   if(!ctx || !audioEl || audioEl.paused || directOut){ syncBase = null; return; }
-  // 前面直接出力方式では、<audio>が実際に鳴っている背面中に繋ぎ直すと音が乱れる。
-  // 音量0で裏回ししている前面のときだけ実施する（ズレは前面復帰時にまとめて解消）
-  if(dryOut && document.hidden) return;
   const c = ctx.currentTime, a = audioEl.currentTime;
   if(syncBase === null){ syncBase = {c, a}; return; }
   const drift = (c - syncBase.c) - (a - syncBase.a);
-  if(Math.abs(drift) > 0.35){
-    audioEl.srcObject = null;
-    audioEl.srcObject = msDest.stream;  // 溜まったバッファを捨てて繋ぎ直す
-    audioEl.play().catch(()=>{});
-    syncBase = null;
-  }
+  if(Math.abs(drift) > 0.35) flushAudioEl(); // 溜まったバッファを捨てて繋ぎ直す
 }, 15000);
 let artworkURL;
 function makeArtwork(){
@@ -1877,7 +1901,7 @@ function catSVG(color, cheek, uid){
       </filter>
     </defs>
     <g class="tail-cat" filter="url(#cf${uid})">
-      <path d="M20 80 Q2 70 8 48" stroke="url(#cb${uid})" stroke-width="9"
+      <path d="M32 84 Q2 70 8 48" stroke="url(#cb${uid})" stroke-width="9"
         fill="none" stroke-linecap="round"/>
     </g>
     <g filter="url(#cf${uid})">
@@ -1939,7 +1963,7 @@ function dogSVG(color, earColor, uid){
       </filter>
     </defs>
     <g class="tail-dog" filter="url(#df${uid})">
-      <path d="M18 78 Q6 66 14 54" stroke="url(#db${uid})" stroke-width="10"
+      <path d="M33 84 Q6 66 14 54" stroke="url(#db${uid})" stroke-width="10"
         fill="none" stroke-linecap="round"/>
     </g>
     <g filter="url(#df${uid})">
