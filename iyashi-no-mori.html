@@ -732,7 +732,9 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v59";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v60";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const SONG_VER = "1";   // 曲キャッシュの世代。作曲・音色・生成ロジックを変えたら必ず上げる
+                        // （上げ忘れると古い曲がキャッシュから流れ続ける）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -1475,6 +1477,36 @@ function silentURL(){
   return silentURLCache;
 }
 
+/* 低スペック端末の判定（deviceMemoryはGB単位の概算値。非対応ブラウザではfalse） */
+function isLowSpec(){ return !!(navigator.deviceMemory && navigator.deviceMemory <= 4); }
+
+/* 生成済みの曲を端末に保存しておくキャッシュ。低スペック端末では生成に
+   時間がかかるため、待つのは「曲ごとに初回の1回だけ」にする */
+const SONG_CACHE = "iyashi-songs";
+function songCacheKey(mode){
+  return "/song-v" + SONG_VER + (isLowSpec() ? "-ls" : "") + "-" + encodeURIComponent(mode.label) + ".wav";
+}
+async function loadCachedSong(mode){
+  try{
+    if(!("caches" in window)) return null;
+    const c = await caches.open(SONG_CACHE);
+    // 旧世代の曲データを掃除
+    for(const req of await c.keys()){
+      if(!new URL(req.url).pathname.startsWith("/song-v"+SONG_VER)) c.delete(req);
+    }
+    const res = await c.match(songCacheKey(mode));
+    return res ? URL.createObjectURL(await res.blob()) : null;
+  }catch(e){ return null; }
+}
+function saveCachedSong(mode, wavBytes){
+  try{
+    if(!("caches" in window)) return;
+    caches.open(SONG_CACHE)
+      .then(c=>c.put(songCacheKey(mode), new Response(new Blob([wavBytes],{type:"audio/wav"}))))
+      .catch(()=>{});  // 容量不足などは無視（次回また生成される）
+  }catch(e){}
+}
+
 /* 1回のレンダリングに含めるサイクル数。旋律・転調・打楽器のパターンが
    ちょうど一巡し、かつ60秒以上になるようにする（ループの継ぎ目を数分に1回に） */
 function renderCycles(mode){
@@ -1487,9 +1519,8 @@ function renderCycles(mode){
   c = lcm(c, pluckPeriod);
   const cycSec = (mode.chordBeats||8)*(60/mode.bpm)*mode.chords.length;
   // メモリの少ない端末では、生成時間の長期化（タップの自動再生許可枠が切れる）と
-  // メモリ不足を避けるため、ループを短めにする（deviceMemoryはGB単位の概算値）
-  const lowSpec = navigator.deviceMemory && navigator.deviceMemory <= 4;
-  const minSec = lowSpec ? 45 : 60, capSec = lowSpec ? 120 : 300;
+  // メモリ不足を避けるため、ループを短めにする
+  const minSec = isLowSpec() ? 45 : 60, capSec = isLowSpec() ? 120 : 300;
   let total = c;
   while(total*cycSec < minSec && (total+c)*cycSec <= capSec) total += c;
   return total;
@@ -1552,11 +1583,16 @@ function encodeWav(buf){
    isCancelledがtrueを返すようになったら生成を打ち切る（別の曲へ切り替えた場合） */
 async function renderModeToURL(mode, isCancelled){
   isCancelled = isCancelled || (()=>false);
+  // 生成済みならキャッシュから即返す（低スペック端末の長い生成待ちは初回だけになる）
+  const cached = await loadCachedSong(mode);
+  if(cached){ dlog("曲キャッシュ命中 "+mode.label); return cached; }
   const cycles = renderCycles(mode);
   const stepSec = (mode.chordBeats||8)*(60/mode.bpm);
   const nSteps = cycles*mode.chords.length;
   const dur = stepSec*nSteps + 3;  // +3秒はエコーの余韻
-  const sr = ctx.sampleRate;
+  // 低スペック端末は24kHzで生成して計算量を半減する。この曲調（高域は3.2kHz程度まで）
+  // なら聴感上の差はごく小さい。通常機は実コンテキストと同じレート（48kHz等）
+  const sr = isLowSpec() ? 24000 : ctx.sampleRate;
   // 古いiOS Safariは接頭辞付きのwebkitOfflineAudioContextしか持たない
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const off = new OAC(1, Math.ceil(dur*sr), sr);
@@ -1612,7 +1648,9 @@ async function renderModeToURL(mode, isCancelled){
   if(maybe && typeof maybe.then === "function"){ rendered = await maybe; }
   else{ rendered = await new Promise(res=>{ off.oncomplete = e=>res(e.renderedBuffer); }); }
   dlog("render "+mode.label+" "+dur.toFixed(0)+"秒の曲を"+((performance.now()-t0)/1000).toFixed(1)+"秒で生成");
-  return URL.createObjectURL(new Blob([encodeWav(rendered)], {type:"audio/wav"}));
+  const wav = encodeWav(rendered);
+  saveCachedSong(mode, wav);  // 次回以降は即時再生できるよう裏で保存
+  return URL.createObjectURL(new Blob([wav], {type:"audio/wav"}));
 }
 
 async function startMusic(mode){

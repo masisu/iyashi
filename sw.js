@@ -1,5 +1,5 @@
 /* いやしの森 Service Worker — アプリシェルをキャッシュしてオフライン起動を可能にする */
-const CACHE = "iyashi-v59";
+const CACHE = "iyashi-v60";
 const ASSETS = [
   "./",
   "./iyashi-no-mori.html",
@@ -19,7 +19,8 @@ self.addEventListener("install", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      // "iyashi-songs"は生成済みの曲データ（アプリ側が世代管理している）なので消さない
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== "iyashi-songs").map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
