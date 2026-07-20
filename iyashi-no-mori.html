@@ -732,7 +732,7 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v57";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v58";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -1485,8 +1485,12 @@ function renderCycles(mode){
   const pluckPeriod = {eisa:2, fanfare:5}[mode.timbre.pluck] || 1;
   c = lcm(c, pluckPeriod);
   const cycSec = (mode.chordBeats||8)*(60/mode.bpm)*mode.chords.length;
+  // メモリの少ない端末では、生成時間の長期化（タップの自動再生許可枠が切れる）と
+  // メモリ不足を避けるため、ループを短めにする（deviceMemoryはGB単位の概算値）
+  const lowSpec = navigator.deviceMemory && navigator.deviceMemory <= 4;
+  const minSec = lowSpec ? 45 : 60, capSec = lowSpec ? 120 : 300;
   let total = c;
-  while(total*cycSec < 60 && (total+c)*cycSec <= 300) total += c;
+  while(total*cycSec < minSec && (total+c)*cycSec <= capSec) total += c;
   return total;
 }
 
@@ -1553,7 +1557,9 @@ async function renderModeToURL(mode){
   const beat=60/mode.bpm, cbeats=mode.chordBeats||8;
   const dur = cbeats*beat*mode.chords.length*cycles + 3;  // +3秒はエコーの余韻
   const sr = ctx.sampleRate;
-  const off = new OfflineAudioContext(1, Math.ceil(dur*sr), sr);
+  // 古いiOS Safariは接頭辞付きのwebkitOfflineAudioContextしか持たない
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const off = new OAC(1, Math.ceil(dur*sr), sr);
   // 既存の演奏関数群をそのまま使うため、グローバルの音声ノード類を
   // オフライン用に差し替えて一括予約し、すぐ元へ戻す。
   // この差し替え中にawaitを挟まないこと（効果音が誤ってオフライン側へ刺さる）
@@ -1578,7 +1584,11 @@ async function renderModeToURL(mode){
     ctx=R.ctx; master=R.master; softClip=R.softClip; wet=R.wet; delayA=R.delayA; bus=R.bus;
   }
   const t0 = performance.now();
-  const rendered = await off.startRendering();
+  // 旧webkit実装はstartRendering()がPromiseを返さずoncompleteイベントで完了を通知する
+  let rendered;
+  const maybe = off.startRendering();
+  if(maybe && typeof maybe.then === "function"){ rendered = await maybe; }
+  else{ rendered = await new Promise(res=>{ off.oncomplete = e=>res(e.renderedBuffer); }); }
   dlog("render "+mode.label+" "+dur.toFixed(0)+"秒の曲を"+((performance.now()-t0)/1000).toFixed(1)+"秒で生成");
   return URL.createObjectURL(new Blob([encodeWav(rendered)], {type:"audio/wav"}));
 }
@@ -1599,11 +1609,15 @@ async function startMusic(mode){
   const token = ++renderToken;
   try{
     if(musicURLMode !== mode || !musicURL){
-      showToast("♪ 調べに念を込めています…", 4800);
+      // 生成が遅い端末で「無音のまま何も表示がない」状態にならないよう、
+      // トーストは生成完了まで出し続ける（ただし最低4.8秒は読めるようにして消す）
+      const tShow = performance.now();
+      showToast("♪ 調べに念を込めています…", 120000);
       const url = await renderModeToURL(mode);
       if(token !== renderToken){ URL.revokeObjectURL(url); return; } // 別の曲へ切り替え済み
       if(musicURL) URL.revokeObjectURL(musicURL);
       musicURL = url; musicURLMode = mode;
+      setTimeout(hideToast, Math.max(0, 4800 - (performance.now() - tShow)));
     }
     if(!playing || token !== renderToken) return;  // レンダリング中に停止された
     // src差し替え中に発生するpauseイベントは正常動作なので無視させる
@@ -1611,7 +1625,16 @@ async function startMusic(mode){
     if(audioEl.src !== musicURL){ audioEl.src = musicURL; }
     audioEl.loop = true;
     audioEl.volume = document.getElementById("vol").value/100;
-    audioEl.play().then(()=>dlog("<audio>.play OK")).catch(e=>dlog("<audio>.play 失敗 "+e.name));
+    audioEl.play().then(()=>dlog("<audio>.play OK")).catch(e=>{
+      dlog("<audio>.play 失敗 "+e.name);
+      // 生成に時間がかかる端末では、タップ操作の効力（自動再生の許可枠）が
+      // 生成中に切れてplayが黙って拒否されることがある（Galaxy A41実機で確認）。
+      // その場合は案内を出し、次のタップで再生を開始する
+      showToast("画面のどこかをタップすると、演奏がはじまります", 30000);
+      document.addEventListener("pointerdown", ()=>{
+        if(playing){ audioEl.play().then(()=>{ hideToast(); dlog("<audio>.play タップ復帰OK"); }).catch(()=>{}); }
+      }, {once:true, capture:true});
+    });
     setTimeout(()=>{ elBusy = false; }, 500);
     updateMediaSession();
   }catch(e){
@@ -2548,6 +2571,10 @@ function showToast(text, ms=2800){
   toast.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>toast.classList.remove("show"), ms);
+}
+function hideToast(){
+  clearTimeout(toastTimer);
+  toast.classList.remove("show");
 }
 function renderColl(){
   collBtn.textContent=`えんしゅつ ${discovered.size}/${TOTAL}`;
