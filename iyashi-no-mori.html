@@ -732,7 +732,7 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v58";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const APP_VER = "v59";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
 let dbgEl = null;
@@ -776,6 +776,7 @@ let softClip=null;  // 音割れ防止のソフトクリッパー
 let elBusy=false;   // <audio>のsrc差し替え中はpauseイベントを無視するためのフラグ
 let musicURL=null, musicURLMode=null; // レンダリング済み曲のBlob URLと対応モード
 let renderToken=0;  // 曲切替の連打時に古いレンダリング結果を捨てるための世代番号
+let renderingMode=null; // いま生成中のモード（同じ曲への再タップで生成をやり直さないため）
 
 function midi2f(m){ return 440*Math.pow(2,(m-69)/12); }
 
@@ -1494,43 +1495,39 @@ function renderCycles(mode){
   return total;
 }
 
-/* 全サイクルの旋律・伴奏を現在のctx（オフライン）上に一括で予約する。
-   内容は旧ライブ演奏エンジンのnextStepと同じ（音符エフェクトとタイマーを除く） */
-function scheduleCycles(mode, cycles, t0){
+/* 1ステップ（1コード）ぶんの旋律・伴奏を現在のctx上に予約する。
+   内容は旧ライブ演奏エンジンのnextStepと同じ（音符エフェクトとタイマーを除く）。
+   旋律はサイクル全体で連続しているため、このステップの時間窓に開始する音だけを拾う */
+function scheduleStep(mode, stepIdx, stepAt){
   const beat=60/mode.bpm, cbeats=mode.chordBeats||8, nChords=mode.chords.length;
-  let stepAt = t0;
-  for(let stepIdx=0; stepIdx<cycles*nChords; stepIdx++){
-    const c = stepIdx % nChords;
-    const cycNo = Math.floor(stepIdx/nChords);
-    // サイクル単位の転調（ラストサビでキーが上がる演出用）。伴奏・旋律ともに適用
-    const trans = mode.cycleTranspose
-      ? (mode.cycleTranspose[cycNo % mode.cycleTranspose.length] || 0) : 0;
-    // 旋律はコードをまたいで続くため、サイクル先頭でまとめて予約
-    if(c === 0){
-      const part = mode.melodies[cycNo % mode.melodies.length];
-      let t = stepAt + 0.02;
-      part.forEach(([m,b,acc])=>{
-        // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
-        if(m>0) leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1));
-        t += b*beat;
-      });
-      // 第2声部（トランペット）：melodies2があれば掛け合いとして並走させる
-      if(mode.melodies2){
-        const part2 = mode.melodies2[cycNo % mode.melodies2.length];
-        let t2 = stepAt + 0.02;
-        part2.forEach(([m,b,acc])=>{
-          if(m>0) trumpetNote(m+mode.register+trans, t2, b*beat*1.04, (0.12+Math.random()*0.04)*(acc||1));
-          t2 += b*beat;
-        });
-      }
-    }
-    const chord = mode.chords[c].map(m=>m+mode.register+trans);
-    playPad(chord, stepAt, cbeats*beat+2);
-    schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, cycNo);
-    stepAt += cbeats*beat;
+  const stepSec = cbeats*beat;
+  const c = stepIdx % nChords;
+  const cycNo = Math.floor(stepIdx/nChords);
+  // サイクル単位の転調（ラストサビでキーが上がる演出用）。伴奏・旋律ともに適用
+  const trans = mode.cycleTranspose
+    ? (mode.cycleTranspose[cycNo % mode.cycleTranspose.length] || 0) : 0;
+  const cycleStart = stepAt - c*stepSec;
+  const winEnd = stepAt + stepSec;
+  const schedPart = (part, fn)=>{
+    let t = cycleStart + 0.02;
+    part.forEach(([m,b,acc])=>{
+      // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
+      if(m>0 && t >= stepAt-1e-6 && t < winEnd-1e-6) fn(m, t, b, acc);
+      t += b*beat;
+    });
+  };
+  schedPart(mode.melodies[cycNo % mode.melodies.length], (m,t,b,acc)=>
+    leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1)));
+  // 第2声部（トランペット）：melodies2があれば掛け合いとして並走させる
+  if(mode.melodies2){
+    schedPart(mode.melodies2[cycNo % mode.melodies2.length], (m,t,b,acc)=>
+      trumpetNote(m+mode.register+trans, t, b*beat*1.04, (0.12+Math.random()*0.04)*(acc||1)));
   }
-  return stepAt;
+  const chord = mode.chords[c].map(m=>m+mode.register+trans);
+  playPad(chord, stepAt, cbeats*beat+2);
+  schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, cycNo);
 }
+
 
 /* AudioBufferを16bit PCMのWAVバイト列へ変換 */
 function encodeWav(buf){
@@ -1551,19 +1548,26 @@ function encodeWav(buf){
   return ab;
 }
 
-/* モードの曲をオフラインでレンダリングし、再生用のBlob URLを返す */
-async function renderModeToURL(mode){
+/* モードの曲をオフラインでレンダリングし、再生用のBlob URLを返す。
+   isCancelledがtrueを返すようになったら生成を打ち切る（別の曲へ切り替えた場合） */
+async function renderModeToURL(mode, isCancelled){
+  isCancelled = isCancelled || (()=>false);
   const cycles = renderCycles(mode);
-  const beat=60/mode.bpm, cbeats=mode.chordBeats||8;
-  const dur = cbeats*beat*mode.chords.length*cycles + 3;  // +3秒はエコーの余韻
+  const stepSec = (mode.chordBeats||8)*(60/mode.bpm);
+  const nSteps = cycles*mode.chords.length;
+  const dur = stepSec*nSteps + 3;  // +3秒はエコーの余韻
   const sr = ctx.sampleRate;
   // 古いiOS Safariは接頭辞付きのwebkitOfflineAudioContextしか持たない
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const off = new OAC(1, Math.ceil(dur*sr), sr);
-  // 既存の演奏関数群をそのまま使うため、グローバルの音声ノード類を
-  // オフライン用に差し替えて一括予約し、すぐ元へ戻す。
-  // この差し替え中にawaitを挟まないこと（効果音が誤ってオフライン側へ刺さる）
+  // 既存の演奏関数群をそのまま使うため、グローバルの音声ノード類をオフライン用に
+  // 差し替えて予約し、すぐ元へ戻す。差し替え中にawaitを挟まないこと
+  // （効果音が誤ってオフライン側へ刺さるため）。suspendのコールバック内も同様に
+  // 「差し替え→予約→復元」を同期的に完結させる
   const R = {ctx, master, softClip, wet, delayA, bus};
+  let G = null;
+  const swapIn  = ()=>{ ctx=G.ctx; master=G.master; softClip=G.softClip; wet=G.wet; delayA=G.delayA; bus=G.bus; };
+  const swapOut = ()=>{ ctx=R.ctx; master=R.master; softClip=R.softClip; wet=R.wet; delayA=R.delayA; bus=R.bus; };
   try{
     ctx = off;
     master = off.createGain(); master.gain.value = 0.7;
@@ -1579,9 +1583,27 @@ async function renderModeToURL(mode){
     wetSend.gain.value = (mode.wetLevel !== undefined) ? mode.wetLevel : 1;
     bus.connect(wetSend); wetSend.connect(wet);
     delayA.delayTime.value = mode.timbre.delay;
-    scheduleCycles(mode, cycles, 0.05);
+    G = {ctx:off, master, softClip, wet, delayA, bus};
+    scheduleStep(mode, 0, 0.05);  // 最初のステップだけ先に予約
   }finally{
-    ctx=R.ctx; master=R.master; softClip=R.softClip; wet=R.wet; delayA=R.delayA; bus=R.bus;
+    swapOut();
+  }
+  if(typeof off.suspend === "function"){
+    // 残りのステップは、生成がその時刻に達する直前に予約する。
+    // 全曲ぶんを一括予約すると「未来に鳴るノード」まで毎クオンタムの処理対象になり、
+    // 低スペック端末では生成が実時間より遅くなって終わらない（Galaxy A41で発生）
+    for(let k=1;k<nSteps;k++){
+      off.suspend(0.05 + k*stepSec - 0.04).then(()=>{
+        if(isCancelled()) return;  // resumeしない＝生成を静かに打ち切る
+        swapIn();
+        try{ scheduleStep(mode, k, 0.05 + k*stepSec); }finally{ swapOut(); }
+        off.resume();
+      });
+    }
+  }else{
+    // suspend非対応（旧webkit）は残り全ステップを一括予約（ステップ0は予約済み）
+    swapIn();
+    try{ for(let k=1;k<nSteps;k++) scheduleStep(mode, k, 0.05 + k*stepSec); }finally{ swapOut(); }
   }
   const t0 = performance.now();
   // 旧webkit実装はstartRendering()がPromiseを返さずoncompleteイベントで完了を通知する
@@ -1606,6 +1628,8 @@ async function startMusic(mode){
     audioEl.play().catch(()=>{});
     setTimeout(()=>{ elBusy = false; }, 500);
   }
+  // 同じ曲を生成している最中の再タップは無視する（生成をやり直すとさらに待たせるため）
+  if((musicURLMode !== mode || !musicURL) && renderingMode === mode) return;
   const token = ++renderToken;
   try{
     if(musicURLMode !== mode || !musicURL){
@@ -1613,8 +1637,11 @@ async function startMusic(mode){
       // トーストは生成完了まで出し続ける（ただし最低4.8秒は読めるようにして消す）
       const tShow = performance.now();
       showToast("♪ 調べに念を込めています…", 120000);
-      const url = await renderModeToURL(mode);
-      if(token !== renderToken){ URL.revokeObjectURL(url); return; } // 別の曲へ切り替え済み
+      renderingMode = mode;
+      let url;
+      try{ url = await renderModeToURL(mode, ()=>token !== renderToken); }
+      finally{ if(renderingMode === mode) renderingMode = null; }
+      if(token !== renderToken){ if(url) URL.revokeObjectURL(url); return; } // 別の曲へ切り替え済み
       if(musicURL) URL.revokeObjectURL(musicURL);
       musicURL = url; musicURLMode = mode;
       setTimeout(hideToast, Math.max(0, 4800 - (performance.now() - tShow)));
