@@ -535,9 +535,12 @@ const MODES = {
     sky: ["#0f2233","#1e4053","#3a6b74"], ground:"#0c1a24",
     chords: [[50,57,62,64],[48,55,60,64],[53,60,64,67],[50,57,62,65]],
     bpm: 30, register: -2, chordBeats: 4, wetLevel: 0.6, busGain: 0.9,
-    // 尺八風の深い息づかい。「間」を活かした民謡風の旋律
+    // ループは通常機で約128秒（4サイクル）。水滴の高速16連打をループ1回＝8連打(約64秒に1回)より稀にするため
+    minLoopSec: 128,
+    // 尺八風の深い息づかい。旋律の「間」に水滴（「チュン、チュン」の2連・3連、たまに8連打、稀に高速16連打）が落ちる。民謡風の旋律
+    // ※水滴は一度外したが 2026-08-29 に復活。配置は scheduleDrops 参照
     timbre:{ lead:"flute", breath:0.4, vib:0.004, vibRate:3.4, osc2:0.05,
-             attack:0.18, bright:1700, porta:0.955, delay:0.56 },
+             attack:0.18, bright:1700, porta:0.955, delay:0.56, pluck:"drop" },
     melodies: [
       [[74,2.5],[0,0.5],[77,1],[79,4],
        [81,1.5],[79,0.5],[77,1],[74,1],
@@ -734,8 +737,8 @@ const MODES = {
 let currentMode = null;
 
 /* ---------- バージョン表記と実機診断ログ ---------- */
-const APP_VER = "v61";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
-const SONG_VER = "2";   // 曲キャッシュの世代。作曲・音色・生成ロジックを変えたら必ず上げる
+const APP_VER = "v69";  // リリースごとにsw.jsのCACHEと合わせて上げる（実機で更新確認に使う）
+const SONG_VER = "10";   // 曲キャッシュの世代。作曲・音色・生成ロジックを変えたら必ず上げる
                         // （上げ忘れると古い曲がキャッシュから流れ続ける）
 const DEBUG = new URLSearchParams(location.search).get("debug")==="1";
 const dbgLines = [];
@@ -1359,9 +1362,157 @@ function bassPluck(m,t,dur){
   o.start(t); o2.start(t); sub.start(t);
   o.stop(t+dur+0.05); o2.stop(t+dur+0.05); sub.stop(t+dur+0.05);
 }
-function schedulePlucks(mode, chord, when, dur, beat, cIdx, nChords, cyc){
+/* 水滴：高いサイン波が一瞬で落ちる「チュン」という音（心を鎮める調べ用）。
+   バス経由だとフィードバック・ディレイで1滴が「チュン…チュチュン…」と何度も返ってにじむため、
+   乾いた音を master へ直接出し、空間のつながり（余韻）だけ控えめに wet へ送る。
+   落ち始め・落ち着き先の高さと落ちる速さは滴ごとに少しずつ違う */
+function waterDrop(t, vel=0.06, len=0.95, sw=1, sendAmt=0.35){
+  const f0 = 1500 + Math.random()*700;      // 落ち始めの高さ
+  const f1 = 320 + Math.random()*100;       // 落ち着く高さ（「ン」の音程）
+  const sweep = (0.14 + Math.random()*0.08)*sw;  // 落ちる速さ（sw<1で速く短い「チュ」）
+  const o=ctx.createOscillator(); o.type="sine";
+  o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(f1,t+sweep);
+  const g=ctx.createGain();
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vel,t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+len);
+  const send=ctx.createGain(); send.gain.value=sendAmt;   // 空間のつながり（余韻）。単発0.35、連打は0.5
+  o.connect(g); g.connect(master); g.connect(send); send.connect(wet);
+  o.start(t); o.stop(t+len+0.05);
+}
+/* 水滴の配置：旋律の「間」に落とす。
+   ・笛の吹き始め(onsets)の前後0.5秒は避け、音が伸びて落ち着いた所や休符を優先する
+   ・1コード(約8秒)につき0〜2粒。粒は 1滴(20%)／「チュン、チュン」2連(45%)／3連(35%)
+   ・8連打・高速16連打は planDropRuns で1曲(1ループ)ごとに入れるステップを決めておく
+     （8連打は約64秒に1回、16連打はループに1回＝8連打より稀）
+   ・粒全体が吹き始めにかからない位置を選ぶ（収まらなければ粒を小さくして探し直す）
+   ・位置は8分音符の格子を基準に少し揺らし、機械的にも散漫にもならないようにする */
+let dropPrevEmpty = false;   // 直前のコードで一滴も落ちなかったか（無音が続きすぎないように）
+let dropRunPlan = {};        // 連打を入れるステップ番号→連打数（planDropRuns で1曲ごとに決める）
+let dropLastEnd = -Infinity; // 直前の粒が鳴り終わる時刻（連打の尾にすぐ次の粒が重ならないように）
+/* 粒の形：1滴目からの相対時刻・強さの係数・余韻・落ちる速さ・空間への送り。
+   8連打は「チュチュチュチュ…」と間隔をわずかに広げながら弱まっていく（水がまとまって落ちる感じ）。
+   16連打は約0.085秒間隔の高速な「チュチュチュチュチュ…」。短く速い滴で駆け抜け、終わりは裏を抜き、
+   最後は「タッ タッ タ…」と間隔を広げながら弱まって鳴きやむ（ツクツクボウシの終わりのイメージ） */
+function dropShape(n){
+  const sh = [{dt:0, v:1, len:0.95}];
+  // 連打は後ろの滴ほど余韻(len)を長くして、駆け抜けたあとに鳴り残る。空間への送り(send)も少し増やす。
+  // リズムは「タタタタタタタタタタタタ ッタ ッタ ッタ ッタ」：途中までは均等な速い刻み、
+  // 終わりの数滴だけ裏を抜いて間隔をきっちり2倍にする（なだらかに遅くするのではなく拍を抜く）
+  if(n === 16){
+    const d = 0.085;                       // 速い刻みの間隔
+    let t = 0;
+    for(let i=1;i<16;i++){
+      t += (i >= 12 ? d*2 : d) + (Math.random()-0.5)*0.012;   // 12滴目以降は2倍間隔（±6msの揺れ）
+      sh.push({dt:t, v:Math.max(0.55, 1-i*0.035), len:0.45+i*0.05, sw:0.55, send:0.5});
+    }
+    sh[0].len = 0.6; sh[0].sw = 0.55; sh[0].send = 0.5;
+    // 尾：「タッ タッ タッ タ …」ツクツクボウシが鳴きやむ直前のように、間隔を広げながら弱まって止まる
+    let gap = d*2, vv = 0.5;
+    for(let i=0;i<5;i++){
+      gap *= 1.25; vv *= 0.85;
+      t += gap + (Math.random()-0.5)*0.03;
+      sh.push({dt:t, v:Math.max(0.22, vv), len:1.0+i*0.06, sw:0.55, send:0.5, soft:true});
+    }
+  }else if(n === 8){
+    const d = 0.19;                        // 「タタタタタ ッタ ッタ ッタ」
+    let t = 0;
+    for(let i=1;i<8;i++){
+      t += (i >= 5 ? d*2 : d) + (Math.random()-0.5)*0.03;      // 5滴目以降は2倍間隔（±15msの揺れ）
+      sh.push({dt:t, v:Math.max(0.6, 1-i*0.06), len:0.7+i*0.08, send:0.5});
+    }
+    sh[0].send = 0.5;
+    // 尾：8連打にも短めの「タッ タッ タ…」を付けて鳴きやむように
+    let gap = d*2, vv = 0.55;
+    for(let i=0;i<3;i++){
+      gap *= 1.25; vv *= 0.85;
+      t += gap + (Math.random()-0.5)*0.04;
+      sh.push({dt:t, v:Math.max(0.3, vv), len:1.1+i*0.1, send:0.5, soft:true});
+    }
+  }else{
+    if(n >= 2) sh.push({dt:0.28+Math.random()*0.14, v:0.7, len:0.75});
+    if(n >= 3) sh.push({dt:sh[1].dt+0.4+Math.random()*0.15, v:0.5, len:0.65});
+  }
+  return sh;
+}
+/* 1曲(1ループ)のどのステップに連打を入れるか決める。
+   8連打は約64秒に1回、高速16連打はループに1回。互いに2ステップ以上離し、最初と最後のステップは避ける
+   （入らなかった場合は次のステップへ持ち越すため）。確率まかせにしないのは、曲がループ再生のため
+   「ループに入らず永久に鳴らない」「毎ループ何度も鳴る」に振れるのを防ぐため */
+function planDropRuns(nSteps, stepSec){
+  const plan = {};
+  const want = [16];
+  const n8 = Math.max(1, Math.round(nSteps*stepSec/64));
+  for(let i=0;i<n8;i++) want.push(8);
+  let avail = []; for(let k=1;k<=nSteps-2;k++) avail.push(k);
+  if(!avail.length) avail = [0];
+  for(const size of want){
+    if(!avail.length) break;
+    const k = avail[Math.floor(Math.random()*avail.length)];
+    plan[k] = size;
+    avail = avail.filter(a=>Math.abs(a-k) >= 2);
+  }
+  return plan;
+}
+function scheduleDrops(when, dur, beat, onsets, stepIdx){
+  const grid = beat/2;
+  const clear = t => !onsets.some(o=>Math.abs(t-o) < 0.5);   // 吹き始めと重ならないか
+  const cands = [];
+  for(let t=when+grid*0.5; t<when+dur-0.8; t+=grid){
+    const tt = t + (Math.random()-0.5)*0.3;
+    if(!clear(tt)) continue;
+    let since = Infinity;                          // 直前の吹き始めからの経過
+    onsets.forEach(o=>{ const d = tt-o; if(d >= 0 && d < since) since = d; });
+    if(tt < dropLastEnd + 2.2) continue;           // 前のコードから続く連打の尾には重ねない
+    cands.push({t:tt, w: since >= 1.2 ? 1 : 0.35}); // 音が落ち着いた所ほど選ばれやすい
+  }
+  if(!cands.length){ dropPrevEmpty = true; return; }
+  const runSize = dropRunPlan[stepIdx] || 0;
+  const r = Math.random();
+  // たまに一滴も落ちない「間」も作る。ただし2コード続けては空けない。連打のステップは必ず鳴らす
+  let nEv = (r < 0.12 && !dropPrevEmpty) ? 0 : (r < 0.5 ? 1 : 2);
+  if(runSize) nEv = Math.max(nEv, 1);
+  dropPrevEmpty = (nEv === 0);
+  const pick = list=>{
+    const tot = list.reduce((a,c)=>a+c.w, 0);
+    let x = Math.random()*tot;
+    for(const c of list){ x -= c.w; if(x <= 0) return c; }
+    return list[list.length-1];
+  };
+  let pool = cands.slice();
+  for(let k=0; k<nEv && pool.length; k++){
+    const q = Math.random();
+    let n = (runSize && k===0) ? runSize : (q < 0.2 ? 1 : (q < 0.65 ? 2 : 3));
+    // 粒の本体がコード内に収まり、どの滴も吹き始めにかからない位置を探す
+    // （連打の弱い尾 soft は弱く長い滴なので条件に含めない。コードの終わりをまたいでもよい）
+    let shape = null, e = null;
+    while(n >= 1 && !shape){
+      const sh = dropShape(n);
+      const hard = sh.filter(x=>!x.soft);
+      const last = hard[hard.length-1].dt;
+      const fits = pool.filter(c => c.t+last < when+dur-0.3 && hard.every(x=>clear(c.t+x.dt)));
+      if(fits.length){ e = pick(fits); shape = sh; }
+      else if(n >= 8){                                     // 吹き始めが密で入らなければ次の空きコードへ持ち越す
+        delete dropRunPlan[stepIdx];                       // （他の連打と隣り合わないコードを選ぶ）
+        let nx = stepIdx+1; while(dropRunPlan[nx] || dropRunPlan[nx+1] || dropRunPlan[nx-1]) nx++;
+        dropRunPlan[nx] = n; n = 3;
+      }
+      else n--;
+    }
+    if(!shape) break;
+    const vel = 0.065 + Math.random()*0.02;   // エコーを外した分、素の音を少し前に出す
+    shape.forEach(x=> waterDrop(e.t+x.dt, vel*x.v, x.len, x.sw||1, x.send||0.35));
+    const endT = e.t + shape[shape.length-1].dt;
+    dropLastEnd = Math.max(dropLastEnd, endT);
+    pool = pool.filter(c=> c.t <= e.t-2.2 || c.t >= endT+2.2);   // 粒どうしは2.2秒以上あける
+  }
+}
+function schedulePlucks(mode, chord, when, dur, beat, cIdx, nChords, cyc, onsets=[]){
   const p = mode.timbre.pluck;
-  if(p==="kalimba"){
+  if(p==="drop"){
+    scheduleDrops(when, dur, beat, onsets, cyc*nChords + cIdx);
+  }else if(p==="kalimba"){
     chord.forEach((m,i)=> kalimba(m+24, when + 0.2 + i*beat*0.5, 0.07));
     [...chord].reverse().forEach((m,i)=> kalimba(m+24, when + dur*0.55 + i*beat*0.5, 0.06));
   }else if(p==="harp"){
@@ -1522,7 +1673,9 @@ function renderCycles(mode){
   const cycSec = (mode.chordBeats||8)*(60/mode.bpm)*mode.chords.length;
   // メモリの少ない端末では、生成時間の長期化（タップの自動再生許可枠が切れる）と
   // メモリ不足を避けるため、ループを短めにする
-  const minSec = isLowSpec() ? 45 : 60, capSec = isLowSpec() ? 120 : 300;
+  // 稀な演出（水滴の高速連打など）を「稀」にするため、モードごとに最低ループ秒数を延ばせる
+  // （minLoopSec）。低スペック端末は生成時間を優先して従来どおり短いまま
+  const minSec = isLowSpec() ? 45 : Math.max(60, mode.minLoopSec||0), capSec = isLowSpec() ? 120 : 300;
   let total = c;
   while(total*cycSec < minSec && (total+c)*cycSec <= capSec) total += c;
   return total;
@@ -1541,13 +1694,17 @@ function scheduleStep(mode, stepIdx, stepAt){
     ? (mode.cycleTranspose[cycNo % mode.cycleTranspose.length] || 0) : 0;
   const cycleStart = stepAt - c*stepSec;
   const winEnd = stepAt + stepSec;
+  // 旋律の吹き始め時刻（サイクル全体＋次サイクルの頭）。水滴を「間」に置く参考にする
+  const onsets = [];
   const schedPart = (part, fn)=>{
     let t = cycleStart + 0.02;
     part.forEach(([m,b,acc])=>{
+      if(m>0) onsets.push(t);
       // 第3要素accで音ごとの強弱（メリハリ）を付けられる。省略時は1
       if(m>0 && t >= stepAt-1e-6 && t < winEnd-1e-6) fn(m, t, b, acc);
       t += b*beat;
     });
+    onsets.push(t);
   };
   schedPart(mode.melodies[cycNo % mode.melodies.length], (m,t,b,acc)=>
     leadNote(m+mode.register+trans, t, b*beat*1.04, (0.15+Math.random()*0.05)*(acc||1)));
@@ -1558,7 +1715,7 @@ function scheduleStep(mode, stepIdx, stepAt){
   }
   const chord = mode.chords[c].map(m=>m+mode.register+trans);
   playPad(chord, stepAt, cbeats*beat+2);
-  schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, cycNo);
+  schedulePlucks(mode, chord, stepAt, cbeats*beat, beat, c, nChords, cycNo, onsets);
 }
 
 
@@ -1592,6 +1749,9 @@ async function renderModeToURL(mode, isCancelled){
   const stepSec = (mode.chordBeats||8)*(60/mode.bpm);
   const nSteps = cycles*mode.chords.length;
   const dur = stepSec*nSteps + 3;  // +3秒はエコーの余韻
+  // 水滴（心を鎮める調べ）の連打を入れるステップを1曲ごとに決める
+  dropRunPlan = planDropRuns(nSteps, stepSec);
+  dropPrevEmpty = false; dropLastEnd = -Infinity;
   // 低スペック端末は24kHzで生成して計算量を半減する。この曲調（高域は3.2kHz程度まで）
   // なら聴感上の差はごく小さい。通常機は実コンテキストと同じレート（48kHz等）
   const sr = isLowSpec() ? 24000 : ctx.sampleRate;
